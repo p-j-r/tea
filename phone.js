@@ -178,6 +178,10 @@
   });
   const installed = () => window.matchMedia('(display-mode: standalone)').matches;
 
+  /** The Android app lies next to this page. It has the widget, and needs no script for the calendars. */
+  const android = /Android/.test(navigator.userAgent);
+  const GET_APP = '<a class="btn" href="Tea.apk" download>Get the app</a>';
+
   async function keepOffline() {
     const reg = await navigator.serviceWorker.register('sw.js');
     const first = !navigator.serviceWorker.controller;
@@ -203,13 +207,17 @@
       if (devices.connected && devices.last_error && Date.now() - (devices.last_ms || 0) > 60 * MINUTE) {
         return '<p class="meta">Changes have not reached your other devices for a while. <button class="text-btn" type="button" data-act="go" data-view="settings">See why</button></p>';
       }
+      if (android && !localStorage.getItem('tea.no-app')) {
+        return `<div class="strip"><p class="grow">Tea is now an Android app too, with a widget and your phone’s calendars.</p>${GET_APP}
+          <button class="text-btn" type="button" data-act="phone-no-app">Not now</button></div>`;
+      }
       if (!install || installed() || localStorage.getItem('tea.no-install')) return '';
       return `<div class="strip"><p class="grow">Put Tea on your home screen. It also works offline.</p>
         <button class="btn" type="button" data-act="phone-install">Install</button>
         <button class="text-btn" type="button" data-act="phone-no-install">Not now</button></div>`;
     },
     section() {
-      const put = installed() ? '' : install
+      const put = android ? `<p>Tea is an Android app too, with a widget.</p><div class="actions">${GET_APP}</div>` : installed() ? '' : install
         ? '<div class="actions"><button class="btn" type="button" data-act="phone-install">Put Tea on the home screen</button></div>'
         : '<p class="meta">To get Tea its own icon, open your browser’s menu and choose “Install app” or “Add to home screen”.</p>';
       if (!devices.connected) {
@@ -229,6 +237,7 @@
   };
 
   Object.assign(T.actions, {
+    'phone-no-app': () => { localStorage.setItem('tea.no-app', '1'); T.render(); },
     'phone-retry': async () => {
       elsewhere = false;
       closeDialog();
