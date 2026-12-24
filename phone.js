@@ -147,7 +147,7 @@
     if (!window.location.hash.startsWith('#connect=')) return;
     code = window.location.href;
     window.history.replaceState(null, '', window.location.pathname);
-    openDialog(`<div class="section"><h2>Connect this phone to Tea on your computer?</h2>
+    openDialog(`<div class="section"><h2>Connect this phone to your plan?</h2>
       <p>Your plan appears here, and what you change on one side shows up on the other. Only go on if you just scanned the code from your own Tea.</p>
       <p class="problem" data-problem hidden></p>
       <div class="actions"><button class="btn primary" type="button" data-act="phone-connect">Connect</button>
@@ -159,7 +159,7 @@
     navigator.storage.persist?.();
     st.settings = null;
     await T.go('today');
-    toast(devices.waiting ? 'Connected. Your plan arrives as soon as Tea on your computer has sent it.' : 'Connected. Your plan is here.');
+    toast(devices.waiting ? 'Connected. Your plan arrives as soon as your computer has sent it.' : 'Connected. Your plan is here.');
     inStep();
   }
 
@@ -201,7 +201,7 @@
     /** One quiet strip on Today. */
     note() {
       if (devices.connected && devices.last_error && Date.now() - (devices.last_ms || 0) > 60 * MINUTE) {
-        return '<p class="meta">Changes have not reached your computer for a while. <button class="text-btn" type="button" data-act="go" data-view="settings">See why</button></p>';
+        return '<p class="meta">Changes have not reached your other devices for a while. <button class="text-btn" type="button" data-act="go" data-view="settings">See why</button></p>';
       }
       if (!install || installed() || localStorage.getItem('tea.no-install')) return '';
       return `<div class="strip"><p class="grow">Put Tea on your home screen. It also works offline.</p>
@@ -213,15 +213,15 @@
         ? '<div class="actions"><button class="btn" type="button" data-act="phone-install">Put Tea on the home screen</button></div>'
         : '<p class="meta">To get Tea its own icon, open your browser’s menu and choose “Install app” or “Add to home screen”.</p>';
       if (!devices.connected) {
-        return `<section class="section"><h2>Tea on your computer</h2>
-          <p>Have the same plan on both. On your computer, open Tea, go to Settings and press “Connect a phone”. Then scan the code with your camera, or paste its link here.</p>
-          <form class="section" data-submit="phone-code"><div class="actions"><label class="sr-only" for="phone-code">Connection link</label>
+        return `<section class="section"><h2>Phone and computer</h2>
+          <p>To have the same plan on both, press “Connect” in Tea on your computer and scan the code with this phone’s camera.</p>
+          <details data-part="paste"><summary>Use a link instead</summary><form class="section" data-submit="phone-code"><div class="actions"><label class="sr-only" for="phone-code">Connection link</label>
             <input class="field grow" id="phone-code" name="code" autocomplete="off" required placeholder="Connection link" />
-            <button class="btn" type="submit">Connect</button></div><p class="problem" data-problem hidden></p></form>${put}</section>`;
+            <button class="btn" type="submit">Connect</button></div><p class="problem" data-problem hidden></p></form></details>${put}</section>`;
       }
-      return `<section class="section"><h2>Tea on your computer</h2>
+      return `<section class="section"><h2>Connected</h2>
         ${devices.last_error ? `<p class="problem">${esc(devices.last_error)}</p>` : ''}
-        <p>Connected. Changes travel through your own Google account, encrypted, whenever Tea is open here and running there.</p>
+        <p>All your devices have the same plan. It is kept in your Google Calendar, so nothing is lost if this browser is cleared.</p>
         ${T.deviceList(devices)}
         <div class="actions"><button class="btn" type="button" data-act="phone-check">Check now</button>
           <button class="text-btn" type="button" data-act="phone-off">Disconnect</button></div>${put}</section>`;

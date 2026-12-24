@@ -456,7 +456,7 @@
       return '<p class="meta">Google Calendar has not answered for a while, so events here may be old. <button class="text-btn" type="button" data-act="go" data-view="settings">See why</button></p>';
     }
     if (localStorage.getItem('tea.no-calendar')) return '';
-    return `<p class="meta">Your Google and Samsung calendar events can show up here.
+    return `<p class="meta">See your calendar here, and have Tea on your phone.
       <button class="text-btn" type="button" data-act="go" data-view="connect">Connect</button><button class="text-btn" type="button" data-act="no-calendar">Not now</button></p>`;
   }
 
@@ -846,5 +846,9 @@
     $, esc, req, get, post, patch, put, del, fmtMin, fmtDur, fmtDate, dayName, addDays, activeTracks, taskOf, trackOf, dot,
     firstStep, whenText, whenSentence, firstBlock, batch, restoreOp, did, toast, openDialog, closeDialog, refresh, render, go, isBusy, parseEntry, clearAdd
   });
-  document.addEventListener('DOMContentLoaded', () => run(refresh));
+  document.addEventListener('DOMContentLoaded', async () => {
+    await run(refresh);
+    // On a phone this would push the keyboard up over the plan.
+    if (!T.phone && document.activeElement === document.body && !$('add-form').hidden) $('add-input').focus();
+  });
 })();
