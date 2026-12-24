@@ -1,0 +1,763 @@
+/* Tea: Everything, Break it down and Settings. */
+(function () {
+  'use strict';
+
+  const T = window.Tea;
+  const { st, $, esc, get, post, patch, put, del, fmtMin, fmtDur, dayName, activeTracks, taskOf, trackOf, dot, batch, restoreOp, did, toast, openDialog, closeDialog, refresh, render, go } = T;
+
+  // ---- Everything -------------------------------------------------------------
+
+  const openTasks = (trackId) => st.tasks
+    .filter((t) => t.track_id === trackId && t.status === 'open' && t.triage_state !== 'parked')
+    .sort((a, b) => whenKey(a).localeCompare(whenKey(b)) || a.order_index - b.order_index);
+  function whenKey(task) {
+    const b = T.firstBlock(task.id);
+    return b ? `${b.date} ${fmtMin(b.start)}` : '9999';
+  }
+
+  function taskRow(task) {
+    const id = `data-id="${esc(task.id)}"`;
+    const isDone = task.status === 'done';
+    const left = Math.max(task.estimated_minutes - task.logged_minutes, 0) || task.estimated_minutes;
+    return `<li class="row">
+      <button class="tick${isDone ? ' is-done' : ''}" type="button" data-act="${isDone ? 'reopen' : 'done'}" ${id} aria-label="${isDone ? 'Mark as not done' : 'Mark as done'}: ${esc(task.title)}"></button>
+      <button class="row-title${isDone ? ' is-finished' : ''}" type="button" data-act="edit" ${id}>${esc(task.title)}</button>
+      <span class="mins meta">${isDone ? esc(task.completed_on ? dayName(task.completed_on) : 'Done') : `${esc(T.whenText(task.id))}, ${fmtDur(left)}`}</span></li>`;
+  }
+
+  function projectSection(track) {
+    const open = openTasks(track.id);
+    const done = st.tasks.filter((t) => t.track_id === track.id && t.status === 'done')
+      .sort((a, b) => (b.completed_on || '').localeCompare(a.completed_on || ''));
+    if (!open.length && !done.length && track.title === 'Everyday') return '';
+    return `<section class="section">
+      <div class="section-head"><h2 class="project">${dot(track.id)}<span>${esc(track.title)}</span></h2>
+        <button class="text-btn" type="button" data-act="project" data-id="${esc(track.id)}">Change</button></div>
+      ${open.length ? `<ul>${open.map(taskRow).join('')}</ul>` : `<p class="meta">${done.length ? 'All done.' : `Nothing here. Add “#${esc(track.title.split(/\s+/)[0])}” to a task to put it here.`}</p>`}
+      ${done.length ? `<details><summary>${done.length} done</summary><ul>${done.slice(0, 50).map(taskRow).join('')}</ul></details>` : ''}
+    </section>`;
+  }
+
+  function parkedRow({ kind, id, text }) {
+    const data = `data-kind="${kind}" data-id="${esc(id)}"`;
+    const main = kind === 'draft'
+      ? `<button class="text-btn" type="button" data-act="draft-open" ${data}>Continue the plan</button>`
+      : `${kind === 'thought' ? `<button class="text-btn" type="button" data-act="break-thought" ${data}>Break it down</button>` : ''}
+         <button class="text-btn" type="button" data-act="plan-parked" ${data}>Plan it</button>`;
+    return `<li class="row"><span class="grow">${esc(text)}</span><span class="actions">${main}
+      <button class="text-btn" type="button" data-act="let-go" ${data}>Let go</button></span></li>`;
+  }
+
+  T.views.everything = () => {
+    const tracks = activeTracks().slice().sort((a, b) => (a.title === 'Everyday') - (b.title === 'Everyday') || a.title.localeCompare(b.title));
+    const away = st.tracks.filter((t) => t.archived && st.tasks.some((x) => x.track_id === t.id));
+    const parked = [
+      ...st.inbox.plan_threads.filter((t) => t.status === 'drafting').map((t) => ({ kind: 'draft', id: t.id, text: t.goal_text })),
+      ...st.inbox.untriaged_captures.map((c) => ({ kind: 'thought', id: c.id, text: c.raw_text })),
+      ...st.tasks.filter((t) => t.status === 'open' && t.triage_state === 'parked' && !trackOf(t.track_id)?.archived).map((t) => ({ kind: 'task', id: t.id, text: t.title }))
+    ];
+    const sections = tracks.map(projectSection).join('');
+    return `<div class="column stack">
+      <div class="head"><h1>Everything</h1><button class="btn" type="button" data-act="break-new">Break something down</button></div>
+      ${sections || '<p>No tasks yet. Write one thing above.</p>'}
+      <section class="section"><h2>Parked thoughts</h2>
+        <p class="meta">Not planned. They can wait here as long as you like.</p>
+        ${parked.length ? `<ul>${parked.map(parkedRow).join('')}</ul>` : ''}</section>
+      ${away.length ? `<details><summary>${away.length} project${away.length === 1 ? '' : 's'} put away</summary><ul>${away.map((t) => `<li class="row"><span class="grow">${esc(t.title)}</span>
+        <button class="text-btn" type="button" data-act="bring-back" data-id="${esc(t.id)}">Bring back</button></li>`).join('')}</ul></details>` : ''}
+    </div>`;
+  };
+
+  const archive = (id, archived) => patch(`/api/tracks/${id}`, { archived });
+
+  Object.assign(T.actions, {
+    project: (el) => {
+      const track = trackOf(el.dataset.id);
+      const id = `data-id="${esc(track.id)}"`;
+      openDialog(`<form data-submit="project" ${id}><h2>Change this project</h2>
+        <label class="lab">Name<input class="field" name="title" maxlength="80" required value="${esc(track.title)}" /></label>
+        <p class="problem" data-problem hidden></p>
+        <div class="actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-act="close">Cancel</button>
+          <button class="text-btn push" type="button" data-act="put-away" ${id}>Put it away</button></div>
+        <p class="meta">Putting a project away takes its tasks out of your plan. You can bring it back any time.</p></form>`);
+    },
+    'put-away': async (el) => {
+      const { id } = el.dataset;
+      closeDialog();
+      await archive(id, true);
+      await refresh();
+      did('Project put away.', { undo: () => archive(id, false), redo: () => archive(id, true) });
+    },
+    'bring-back': async (el) => {
+      const { id } = el.dataset;
+      await archive(id, false);
+      await refresh();
+      did('Project is back.', { undo: () => archive(id, true), redo: () => archive(id, false) });
+    },
+    'plan-parked': async (el) => {
+      const { id, kind } = el.dataset;
+      let taskId = id;
+      let undo;
+      if (kind === 'task') {
+        const before = taskOf(id);
+        await patch(`/api/tasks/${id}`, { triage_state: 'accepted' });
+        undo = () => batch([restoreOp(before)]);
+      } else {
+        const text = st.inbox.untriaged_captures.find((c) => c.id === id).raw_text;
+        const task = await post(`/api/captures/${id}/to-task`);
+        taskId = task.id;
+        undo = async () => {
+          await batch([{ op: 'delete_task', task_id: task.id }]);
+          await post('/api/captures', { raw_text: text });
+        };
+      }
+      await refresh();
+      did(T.whenSentence(taskId), { undo });
+    },
+    'let-go': async (el) => {
+      const { id, kind } = el.dataset;
+      let undo;
+      if (kind === 'task') {
+        await del(`/api/tasks/${id}`);
+        undo = () => batch([{ op: 'restore_task', task_id: id }]);
+      } else if (kind === 'draft') {
+        const { goal_text, capture_id } = st.inbox.plan_threads.find((t) => t.id === id);
+        await del(`/api/plan-threads/${id}`);
+        if (capture_id) await post(`/api/captures/${capture_id}/dismiss`);
+        undo = () => post('/api/captures', { raw_text: goal_text });
+      } else {
+        const { raw_text } = st.inbox.untriaged_captures.find((c) => c.id === id);
+        await post(`/api/captures/${id}/dismiss`);
+        undo = () => post('/api/captures', { raw_text });
+      }
+      await refresh();
+      did('Let go.', { undo });
+    },
+    'break-new': () => openPlan({ goal: '' }),
+    'break-typed': () => openPlan({ goal: $('add-input').value.trim() }),
+    'break-task': async (el) => {
+      const task = taskOf(el.dataset.id);
+      if ($('dialog').open) closeDialog();
+      await openPlan({ goal: [task.title, task.notes].filter(Boolean).join('\n'), replaces: task.id });
+    },
+    'break-thought': (el) => openPlan({ goal: st.inbox.untriaged_captures.find((c) => c.id === el.dataset.id).raw_text, captureId: el.dataset.id }),
+    'draft-open': async (el) => {
+      const thread = st.inbox.plan_threads.find((t) => t.id === el.dataset.id);
+      await openPlan({ goal: thread.goal_text, captureId: thread.capture_id, replaces: thread.replaces_task_id, thread });
+    }
+  });
+
+  T.submits.project = async (f, id) => {
+    const before = trackOf(id).title;
+    const title = f.get('title').trim();
+    await patch(`/api/tracks/${id}`, { title });
+    closeDialog();
+    await refresh();
+    did('Saved.', { undo: () => patch(`/api/tracks/${id}`, { title: before }), redo: () => patch(`/api/tracks/${id}`, { title }) });
+  };
+
+  // ---- Break it down ----------------------------------------------------------
+
+  /** goal, captureId, replaces (the task being broken down), pasted text, thread (once there are steps), removed slugs, when by slug. */
+  let plan = null;
+
+  const CHATS = {
+    claude: { name: 'Claude', url: 'https://claude.ai/new' },
+    chatgpt: { name: 'ChatGPT', url: 'https://chatgpt.com/' },
+    gemini: { name: 'Gemini', url: 'https://gemini.google.com/app' },
+    other: { name: 'Another chat', url: '' }
+  };
+  const chat = () => CHATS[localStorage.getItem('tea.chat')] || CHATS.claude;
+
+  // A pasted answer becomes steps without another click.
+  document.addEventListener('paste', (ev) => {
+    if (ev.target.id !== 'plan-paste' || ev.target.value.trim()) return;
+    setTimeout(() => { if (/^[[{]|\n/.test(ev.target.value.trim())) ev.target.form.requestSubmit(); });
+  });
+
+  async function openPlan(start) {
+    plan = { captureId: null, replaces: null, from: ['today', 'everything'].includes(st.view) ? st.view : 'everything', pasted: '', thread: null, removed: new Set(), when: {}, ...start };
+    st.settings = await get('/api/settings');
+    if (plan.thread) await loadTimes();
+    await go('plan');
+    if (!plan.goal) $('plan-goal')?.focus();
+  }
+
+  const version = () => plan.thread.versions.find((v) => v.version_num === plan.thread.active_version);
+  const steps = () => version().steps.filter((s) => !plan.removed.has(s.temp_slug));
+  const usd = (micros) => (micros && micros < 10000 ? `$${(micros / 1e6).toFixed(3)}` : `$${(micros / 1e6).toFixed(2)}`);
+
+  const PROVIDER_KEYS = { open_router: 'openrouter', claude_direct: 'claude_direct', gemini_direct: 'gemini_direct', local_ollama: 'local_ollama' };
+  function directModel() {
+    const s = st.settings;
+    const p = s.provider_statuses[PROVIDER_KEYS[s.llm.default_provider]];
+    if (!s.ask_ai_directly || !p?.configured) return null;
+    const name = ['Haiku', 'Sonnet', 'Opus', 'Gemini', 'Llama'].find((n) => p.model_name.toLowerCase().includes(n.toLowerCase()));
+    return { name: name || 'the model', local: p.is_local };
+  }
+  function costLine(model) {
+    const s = st.settings;
+    return model.local
+      ? 'Runs on this computer. Free.'
+      : `About ${usd(s.ai_plan_estimate_usd_micros)}. You have used ${usd(s.ai_spent_this_month_usd_micros)} of $${(s.monthly_ai_cap_cents / 100).toFixed(2)} this month.`;
+  }
+
+  async function loadTimes() {
+    const slugs = steps().map((s) => s.temp_slug);
+    plan.when = {};
+    if (!slugs.length) return;
+    const res = await post(`/api/plan-threads/${plan.thread.id}/preview-calendar`, { selected_slugs: slugs });
+    for (const b of res.ghost_blocks) plan.when[b.step_slug] ??= `${dayName(b.date)} ${fmtMin(b.start_minute_of_day)}`;
+  }
+
+  T.views.plan = () => {
+    const back = `<button class="text-btn" type="button" data-act="go" data-view="${plan.from}">Back</button>`;
+    return plan.thread && steps().length ? stepsView(back) : askView(back);
+  };
+
+  function askView(back) {
+    const direct = directModel();
+    const question = plan.thread && version().clarifying_question;
+    return `<div class="column stack"><div class="head"><h1>Break it down</h1>${back}</div>
+      <label class="lab">What do you want to get done?
+        <textarea class="field" id="plan-goal" data-change="plan-goal" maxlength="2000" placeholder="For example: get the flat ready for guests on Saturday">${esc(plan.goal)}</textarea></label>
+      ${question ? `<section class="honey"><span class="lead">The AI asked</span>${esc(question)}<p class="meta">Add your answer to the text above, then ask again.</p></section>` : ''}
+      ${direct ? `<div class="actions"><button class="btn primary" type="button" data-act="ask-ai">Ask ${esc(direct.name)}</button><span class="meta grow">${costLine(direct)}</span></div>
+      <p class="meta">Or use your own AI chat for free:</p>` : ''}
+      <div class="panel">
+        <section><h3>1. Ask your AI chat</h3>
+          <div class="actions"><button class="btn${direct ? '' : ' primary'}" type="button" data-act="copy-question">${chat().url ? `Copy question and open ${chat().name}` : 'Copy question'}</button>
+            ${plan.pickChat ? '' : '<button class="text-btn" type="button" data-act="pick-chat">Use another chat</button>'}</div>
+          ${plan.pickChat ? `<div class="choices">${Object.entries(CHATS).map(([k, c]) => `<button class="choice" type="button" data-act="set-chat" data-id="${k}" aria-pressed="${c === chat()}">${c.name}</button>`).join('')}</div>` : ''}
+          ${plan.blocked ? `<p><a href="${chat().url}" target="_blank" rel="noopener">Open ${chat().name}</a></p>` : ''}
+          <p class="meta">Paste it there and send. Free with the chat you already have.</p></section>
+        <section><h3>2. Bring the answer back</h3>
+          <form class="section" data-submit="paste">
+            <label class="sr-only" for="plan-paste">Answer or your own steps</label>
+            <textarea class="field" id="plan-paste" name="reply" required placeholder="Paste the whole answer here. Tea turns it into steps right away.">${esc(plan.pasted)}</textarea>
+            <p class="problem" data-problem hidden></p>
+            <div class="actions"><button class="btn" type="submit">Turn into steps</button><span class="meta grow">No AI? Type your own steps, one per line.</span></div></form></section>
+      </div>
+      <div><button class="text-btn" type="button" data-act="show-sent">See exactly what is sent</button></div></div>`;
+  }
+
+  function stepsView(back) {
+    const list = steps();
+    const total = list.reduce((sum, s) => sum + s.estimated_minutes, 0);
+    const into = trackOf(plan.thread.track_hint);
+    const name = plan.project ?? version().proposed_track?.title ?? plan.goal.slice(0, 60);
+    return `<div class="column stack"><div class="head"><h1>Break it down</h1>${back}</div>
+      <p>${esc(plan.goal)}</p>
+      <section class="section"><h2>Here is a first plan</h2><p class="meta">Nothing is saved to your plan until you add it. ${fmtDur(total)} in total.</p>
+        <ul>${list.map((s) => `<li class="row"><span class="grow">${esc(s.title)}${T.firstStep(s) ? `<span class="meta"><br />Start with: ${esc(T.firstStep(s))}</span>` : ''}</span>
+          <span class="mins meta">${esc(plan.when[s.temp_slug] || 'Later')}, ${fmtDur(s.estimated_minutes)}</span>
+          <button class="text-btn" type="button" data-act="drop-step" data-id="${esc(s.temp_slug)}" aria-label="Remove ${esc(s.title)}">Remove</button></li>`).join('')}</ul></section>
+      ${taskOf(plan.replaces) ? `<p>These steps take the place of “${esc(taskOf(plan.replaces).title)}”.</p>` : ''}
+      ${into ? `<p>Goes into the project ${esc(into.title)}.</p>` : `<label class="lab">Project name<input class="field" data-change="plan-project" maxlength="80" value="${esc(name)}" /></label>`}
+      <div class="actions"><button class="btn primary" type="button" data-act="approve">Add ${list.length} step${list.length === 1 ? '' : 's'} to my plan</button>
+        <button class="btn" type="button" data-act="start-over">Start over</button></div></div>`;
+  }
+
+  /** Copies a text that is still on its way, then opens a page. Returns true if the browser kept the page shut. */
+  async function copyAndOpen(text, url, title) {
+    try {
+      // Safari only allows copying during the click, so hand it the promise right away.
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((t) => new Blob([t], { type: 'text/plain' })) })]);
+    } catch (_) {
+      showSent(await text, title, 'Select the text and copy it.');
+      return Boolean(url);
+    }
+    return Boolean(url) && !window.open(url, '_blank');
+  }
+
+  /** What the user has typed so far, read before any redraw. */
+  function keepTyped() {
+    if ($('plan-goal')) plan.goal = $('plan-goal').value.trim();
+    if ($('plan-paste')) plan.pasted = $('plan-paste').value;
+  }
+  function goalBody() {
+    keepTyped();
+    if (!plan.goal) {
+      $('plan-goal').focus();
+      throw new Error('First say what you want to get done.');
+    }
+    return { goal_text: plan.goal, capture_id: plan.captureId, replaces_task_id: plan.replaces };
+  }
+  async function question() {
+    const { own_chat_question } = await post('/api/plan-threads', { ...goalBody(), preview_only: true });
+    return own_chat_question;
+  }
+
+  async function showThread(body) {
+    const old = plan.thread;
+    const { thread } = await post('/api/plan-threads', body);
+    if (old) await del(`/api/plan-threads/${old.id}`);
+    Object.assign(plan, { thread, removed: new Set(), project: null });
+    await loadTimes();
+    st.settings = await get('/api/settings');
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  T.changes['plan-goal'] = (el) => { plan.goal = el.value.trim(); };
+  T.changes['plan-project'] = (el) => { plan.project = el.value.trim(); };
+  T.submits.paste = async (f) => showThread({ ...goalBody(), pasted_reply: f.get('reply') });
+
+  Object.assign(T.actions, {
+    'copy-question': async () => {
+      const { name, url } = chat();
+      plan.blocked = await copyAndOpen(question(), url, 'Copy this question');
+      if (plan.blocked) render();
+      if (!$('dialog').open) toast(`Copied. Paste it in ${url ? name : 'your AI chat'}, then bring the answer back here.`);
+    },
+    'pick-chat': () => { keepTyped(); plan.pickChat = true; render(); },
+    'set-chat': (el) => { keepTyped(); localStorage.setItem('tea.chat', el.dataset.id); Object.assign(plan, { pickChat: false, blocked: false }); render(); },
+    'show-sent': async () => showSent(await question(), 'Exactly what is sent', 'Nothing else leaves this computer. Tasks from other projects are never included.'),
+    'ask-ai': async (el) => {
+      const body = goalBody();
+      const label = el.textContent;
+      el.textContent = 'Thinking…';
+      try {
+        await showThread(body);
+      } finally {
+        el.textContent = label;
+      }
+    },
+    'drop-step': async (el) => {
+      plan.removed.add(el.dataset.id);
+      if (steps().length) await loadTimes();
+      render();
+    },
+    'start-over': async () => {
+      await del(`/api/plan-threads/${plan.thread.id}`);
+      plan.thread = null;
+      render();
+    },
+    approve: async () => {
+      const typed = (plan.project ?? '').trim();
+      const title = typed || version().proposed_track?.title || plan.goal.slice(0, 60);
+      const same = activeTracks().find((t) => t.title.toLowerCase() === title.toLowerCase());
+      const known = new Set(st.tracks.map((t) => t.id));
+      const res = await post(`/api/plan-threads/${plan.thread.id}/approve`, {
+        selected_slugs: steps().map((s) => s.temp_slug),
+        target_track_id: plan.thread.track_hint || same?.id || null,
+        track_title: title
+      });
+      const thought = plan.captureId && plan.goal;
+      if ($('add-input').value.trim() === plan.goal) T.clearAdd();
+      plan = null;
+      await go('everything');
+      const ops = (op) => res.approved_task_ids.map((task_id) => ({ op, task_id }));
+      const original = (op) => (res.replaced_task_id ? [{ op, task_id: res.replaced_task_id }] : []);
+      const isNew = !known.has(res.track_id);
+      did(`Added ${res.approved_task_ids.length} step${res.approved_task_ids.length === 1 ? '' : 's'} to your plan.`, {
+        undo: async () => {
+          await batch([...ops('delete_task'), ...original('restore_task')]);
+          if (isNew) await archive(res.track_id, true);
+          if (thought) await post('/api/captures', { raw_text: thought });
+        },
+        redo: thought ? null : async () => { if (isNew) await archive(res.track_id, false); await batch([...ops('restore_task'), ...original('delete_task')]); }
+      });
+    }
+  });
+
+  function showSent(text, title, note) {
+    openDialog(`<div class="section"><h2>${esc(title)}</h2><p class="meta">${esc(note)}</p><pre class="sent" tabindex="0">${esc(text)}</pre>
+      <div class="actions"><button class="btn" type="button" data-act="close">Close</button></div></div>`);
+  }
+
+  // ---- Settings ---------------------------------------------------------------
+
+  const AI = {
+    own: { label: 'My own chat, free', note: 'Tea gives you a question to paste into Claude, ChatGPT or any other chat, and reads the answer you bring back. Nothing is sent by Tea.' },
+    claude_direct: { label: 'Claude key', field: 'claude_api_key', has: 'has_claude_api_key', masked: 'claude_api_key_masked', model: 'claude_model', where: 'console.anthropic.com', note: 'Tea asks Claude Haiku, the cheapest current Claude. A plan costs a small fraction of a cent.' },
+    open_router: { label: 'OpenRouter key', field: 'openrouter_api_key', has: 'has_openrouter_api_key', masked: 'openrouter_api_key_masked', model: 'openrouter_model', where: 'openrouter.ai/keys', note: 'Tea only uses providers that promise not to keep what you send, unless you allow others under Advanced.' },
+    gemini_direct: { label: 'Gemini key', field: 'gemini_api_key', has: 'has_gemini_api_key', masked: 'gemini_api_key_masked', model: 'gemini_model', where: 'aistudio.google.com', note: 'Google has a free tier, but it may use what you send there to improve its products.' },
+    local_ollama: { label: 'On this computer', model: 'ollama_model', note: 'Uses Ollama, if you have it installed. Free and private, but slower.' }
+  };
+  const aiChoice = () => (st.settings.ask_ai_directly ? st.settings.llm.default_provider : 'own');
+
+  let extra = { feeds: [], capacity: null, devices: null };
+  const baseGo = T.actions.go;
+  T.actions.go = async (el) => {
+    if (el.dataset.view === 'settings') await loadSettings();
+    await baseGo(el);
+  };
+  async function loadSettings() {
+    const [settings, feeds, horizon, devices] = await Promise.all([
+      get('/api/settings'), get('/api/calendars'), get('/api/horizon?days=1'), get('/api/devices')
+    ]);
+    st.settings = settings;
+    extra = { feeds, capacity: horizon.capacity, devices };
+  }
+  /** Saves, reloads and redraws Settings, keeping the Advanced part open. */
+  async function saved(work, message = 'Saved.') {
+    await work();
+    const open = [...document.querySelectorAll('#view details')].map((d) => d.open);
+    await loadSettings();
+    await refresh();
+    document.querySelectorAll('#view details').forEach((d, i) => { d.open = open[i]; });
+    toast(message);
+  }
+
+  const DAY_SETS = { 127: 'Every day', 31: 'Monday to Friday', 96: 'Weekends' };
+  function daysText(r) {
+    if (r.kind !== 'recurring') return dayName(r.date);
+    return DAY_SETS[r.weekday_mask] || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].filter((_, i) => r.weekday_mask & (1 << i)).join(', ');
+  }
+
+  // ---- Google and Samsung Calendar ----------------------------------------------
+
+  const linkedUp = (g) => { st.google = g; };
+  let scriptBlocked = false;
+  const NEW_SCRIPT = 'https://script.new';
+
+  function agoText(ms) {
+    const m = Math.round((Date.now() - ms) / 60000);
+    if (m < 1) return 'just now';
+    return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)} days ago`;
+  }
+
+  T.views.connect = () => `<div class="column stack"><div><div class="head"><h1>Connect Google Calendar</h1>
+      <button class="text-btn" type="button" data-act="go" data-view="settings">Back to Settings</button></div>
+      <p>Your Google events show up here, and your Tea plan shows up on your phone. Takes about three minutes, once.</p></div>
+    <div class="panel">
+      <section><h3>1. Copy your connector and open Google</h3>
+        <div class="actions"><button class="btn primary" type="button" data-act="copy-script">Copy and open Google Apps Script</button></div>
+        ${scriptBlocked ? `<p><a href="${NEW_SCRIPT}" target="_blank" rel="noopener">Open Google Apps Script</a></p>` : ''}
+        <p>Delete everything in the editor there, paste, and save.</p>
+        <p class="meta">Use the Google account that is on your phone.</p></section>
+      <section><h3>2. Switch it on in Google</h3>
+        <ol class="steps"><li>Click <strong>Deploy</strong>, then <strong>New deployment</strong>.</li>
+          <li>Next to “Select type”, choose <strong>Web app</strong>.</li>
+          <li>Execute as <strong>Me</strong>. Who has access: <strong>Anyone</strong>.</li>
+          <li>Click <strong>Deploy</strong> and allow it to use your calendar.</li></ol>
+        <p class="meta">Google will say it has not verified this app. That is expected, because the app is your own copy: choose Advanced, then go on.</p></section>
+      <section><h3>3. Paste the web app link</h3>
+        <form class="section" data-submit="connect"><div class="actions">
+          <label class="sr-only" for="google-url">Web app link</label>
+          <input class="field grow" id="google-url" name="url" autocomplete="off" required placeholder="https://script.google.com/macros/s/…/exec" />
+          <button class="btn" type="submit">Connect</button></div>
+          <p class="problem" data-problem hidden></p></form></section>
+    </div>
+    <details><summary>What can it see and change?</summary><div class="section">
+      <p>The connector runs in your own Google account. It reads events from the calendars you pick, and keeps one extra calendar called Tea with your planned tasks. It never changes your other events.</p>
+      <p>Task names, first small steps and project names go to Google with your plan. You can switch that off afterwards and still see your events here.</p>
+      <p>“Anyone” is needed so Tea can reach it without your password. The connector only answers when it gets the secret code inside it, so keep its text to yourself. Your events are never part of what the AI is asked.</p>
+    </div></details></div>`;
+
+  function calendarSection() {
+    const g = st.google;
+    if (T.phone && !g.connected) return ''; // The calendars come along with the computer's plan.
+    const samsung = `<details><summary>Samsung Calendar on your phone</summary><div class="section">
+      <p>Samsung Calendar shows your Google account too, so your Tea plan appears there once the Tea calendar is ticked in its list of calendars.</p>
+      <p>Events you add there reach Tea only when they are saved in your Google account. To check, add a test event in Samsung Calendar and look for it on <a href="https://calendar.google.com" target="_blank" rel="noopener">calendar.google.com</a> a minute later.</p>
+      <p>If it is not there, that event is only on the phone or in your Samsung account, where Tea cannot see it. Choose your Google account as the calendar when you add events. Older events have to be moved the same way.</p></div></details>`;
+    if (!g.connected) {
+      return `<section class="section"><h2>Your calendars</h2>
+        <p>See your Google events in Tea, and your Tea plan in Google Calendar and Samsung Calendar. Free.</p>
+        <div class="actions"><button class="btn primary" type="button" data-act="go" data-view="connect">Connect Google Calendar</button></div>${samsung}</section>`;
+    }
+    const row = (c) => `<li><label class="check"><input type="checkbox" data-change="google-pick" data-id="${esc(c.id)}" ${c.on ? 'checked' : ''} />${esc(c.name)}</label></li>`;
+    const first = g.calendars.filter((c) => c.on || c.main);
+    const others = g.calendars.filter((c) => !c.on && !c.main).sort((a, b) => a.name.localeCompare(b.name));
+    return `<section class="section"><h2>Your calendars</h2>
+      ${g.last_error ? `<p class="problem">${esc(g.last_error)}</p>` : ''}
+      <p class="meta">Connected to Google Calendar. ${g.last_checked_ms ? `Last checked ${agoText(g.last_checked_ms)}. Tea checks every few minutes.` : ''}</p>
+      <p>Tea plans around events from:</p><ul>${first.map(row).join('')}</ul>
+      ${others.length ? `<details><summary>${others.length} more calendar${others.length === 1 ? '' : 's'}</summary><ul>${others.map(row).join('')}</ul></details>` : ''}
+      ${T.phone ? '<p class="meta">Your computer puts your plan into Google Calendar, so Samsung Calendar follows when Tea is running there.</p></section>'
+      : `<label class="check"><input type="checkbox" data-change="google-plan" ${g.show_plan ? 'checked' : ''} />Show my Tea plan in Google, in a calendar called Tea</label>
+      <div class="actions"><button class="btn" type="button" data-act="google-check">Check now</button>
+        <button class="text-btn" type="button" data-act="google-off">Disconnect</button></div>${samsung}</section>`}`;
+  }
+
+  // ---- Tea on the phone ---------------------------------------------------------
+
+  let phoneCode = null; // { link, svg } while the code is on screen
+  T.deviceList = (d) => (d.devices.length ? `<ul>${d.devices.map((x) => `<li class="row"><span class="grow">${esc(x.name)}</span>
+    <span class="meta">Last change picked up ${agoText(x.last_seen_ms)}</span></li>`).join('')}</ul>` : '');
+
+  function deviceSection() {
+    if (T.phone) return T.phone.section();
+    const d = extra.devices;
+    const part = (html) => `<section class="section"><h2>Tea on your phone</h2>${html}</section>`;
+    const about = '<p>The same plan on both, also without internet. Changes travel through your own Google account, encrypted.</p>';
+    if (!d.published) return part('<p class="meta">The phone version is built, but not online yet. It needs a web address before a phone can open it.</p>');
+    if (!st.google.connected) return part(`${about}<p class="meta">Connect Google Calendar first, just above. Your phone then uses the same connection.</p>`);
+    if (d.needs_new_script) {
+      return part(`${about}<p>Your connector in Google is from before Tea had a phone version. Update it once:</p>
+        <ol class="steps"><li>Press the button below, open your Tea connector there, and paste over everything in the editor. Save.</li>
+          <li>Click <strong>Deploy</strong>, then <strong>Manage deployments</strong>, then the pencil.</li>
+          <li>Under Version choose <strong>New version</strong>, and click <strong>Deploy</strong>. The link stays the same.</li></ol>
+        <div class="actions"><button class="btn primary" type="button" data-act="update-script">Copy and open Google Apps Script</button>
+          <button class="btn" type="button" data-act="google-check">I have done this</button></div>`);
+    }
+    const code = phoneCode ? `<div class="panel code"><div class="qr">${phoneCode.svg}</div><div class="section">
+        <strong>Scan this with your phone’s camera</strong>
+        <p>1. Open the link and tap Connect.</p><p>2. Tap Install, so Tea gets its own icon.</p>
+        <p class="meta">Anyone who scans it can see and change your plan, so do not share it.</p>
+        <div><button class="text-btn" type="button" data-act="phone-link">Copy the link instead</button></div></div></div>` : '';
+    return part(`${d.last_error ? `<p class="problem">${esc(d.last_error)}</p>` : ''}${about}${T.deviceList(d)}${code
+      || `<div class="actions"><button class="btn${d.devices.length ? '' : ' primary'}" type="button" data-act="phone-code">Connect ${d.devices.length ? 'another' : 'a'} phone</button></div>`}
+      ${d.devices.length ? `<details><summary>If you lose a phone</summary><p>Disconnect Google Calendar above, and delete the deployment in Google Apps Script. The phone then gets nothing new. Connect again afterwards with a new connector.</p></details>` : ''}`);
+  }
+
+  /** While the code is on screen, look whether a phone has used it. */
+  async function waitForPhone(shown) {
+    const known = extra.devices.devices.length;
+    while (phoneCode === shown) {
+      await new Promise((done) => setTimeout(done, 4000));
+      if (st.view !== 'settings') phoneCode = null;
+      const devices = await get('/api/devices').catch(() => null);
+      if (phoneCode !== shown || !devices || devices.devices.length <= known) continue;
+      phoneCode = null;
+      extra.devices = devices;
+      render();
+      toast('Your phone is connected.');
+    }
+  }
+
+  T.submits.connect = async (f) => {
+    const button = document.querySelector('[data-submit="connect"] [type="submit"]');
+    button.textContent = 'Connecting…'; // Google can take a few seconds.
+    try {
+      linkedUp(await post('/api/google-calendar/connect', { url: f.get('url') }));
+    } finally {
+      button.textContent = 'Connect';
+    }
+    await loadSettings();
+    await go('settings');
+    toast('Connected.');
+  };
+  Object.assign(T.actions, {
+    'phone-code': async (el) => {
+      el.textContent = 'Preparing…'; // Your plan is put in place first.
+      phoneCode = await post('/api/devices/pair');
+      render();
+      waitForPhone(phoneCode);
+    },
+    'phone-link': () => copyAndOpen(Promise.resolve(phoneCode.link), null, 'Your connection link').then(() => { if (!$('dialog').open) toast('Copied. Open it on your phone.'); }),
+    'update-script': async () => {
+      const blocked = await copyAndOpen(post('/api/google-calendar/script').then((r) => r.script), 'https://script.google.com/home', 'Copy this connector');
+      if (!$('dialog').open) toast(blocked ? 'Copied. Now open script.google.com.' : 'Copied. Paste it over the old connector.');
+    },
+    'copy-script': async () => {
+      const script = post('/api/google-calendar/script').then((r) => r.script);
+      const blocked = await copyAndOpen(script, NEW_SCRIPT, 'Copy this connector');
+      if (blocked && !scriptBlocked) {
+        scriptBlocked = true;
+        render();
+      }
+      if (!$('dialog').open) toast('Copied. Paste it into the Google editor.');
+    },
+    'google-check': async (el) => {
+      el.textContent = 'Checking…';
+      await saved(async () => linkedUp(await post('/api/google-calendar/check')), 'Checked.');
+    },
+    'google-off': () => saved(() => del('/api/google-calendar'), 'Disconnected. An empty Tea calendar may stay in Google, where you can delete it.')
+  });
+  T.changes['google-pick'] = () => {
+    const calendars = [...document.querySelectorAll('[data-change="google-pick"]:checked')].map((c) => c.dataset.id);
+    return saved(() => patch('/api/google-calendar', { calendars }));
+  };
+  T.changes['google-plan'] = (el) => saved(() => patch('/api/google-calendar', { show_plan: el.checked }));
+
+  function aiSection() {
+    const choice = aiChoice();
+    const a = AI[choice];
+    const { llm } = st.settings;
+    const paid = !['own', 'local_ollama'].includes(choice);
+    return `<section class="section"><h2>AI help with breaking things down</h2>
+      <p class="meta">Press “Break it down” next to the add box, or open a task, to turn something big into small steps.</p>
+      <div class="choices">${Object.entries(AI).map(([k, v]) => `<button class="choice" type="button" data-act="ai-choice" data-id="${k}" aria-pressed="${k === choice}">${v.label}</button>`).join('')}</div>
+      <p>${esc(a.note)}</p>
+      ${a.field ? `<form class="section" data-submit="key">
+        <label class="lab">${llm[a.has] ? `Key saved (${esc(llm[a.masked])}). Paste a new one to replace it.` : `Paste your key from ${a.where}`}
+          <input class="field" name="key" type="password" autocomplete="off" required /></label>
+        <p class="problem" data-problem hidden></p>
+        <div class="actions"><button class="btn" type="submit">Save key</button>
+          ${llm[a.has] ? `<button class="btn" type="button" data-act="key-test">Check the key</button><button class="text-btn" type="button" data-act="key-clear">Remove the key</button>` : ''}</div></form>` : ''}
+      ${choice === 'local_ollama' ? '<div class="actions"><button class="btn" type="button" data-act="key-test">Check the connection</button></div>' : ''}
+      ${paid ? `<label class="lab">Most to spend per month, in dollars<input class="field" type="number" min="0" max="50" step="0.5" data-change="cap" value="${st.settings.monthly_ai_cap_cents / 100}" /></label>
+        <p class="meta">Used this month: ${usd(st.settings.ai_spent_this_month_usd_micros)}. Tea stops asking before it would go over.</p>` : ''}
+    </section>`;
+  }
+
+  function protectedSection() {
+    return `<section class="section"><h2>Protected times</h2><p class="meta">Tea never plans its own choices over these.</p>
+      <ul>${st.anchors.map((a) => `<li class="row"><span class="time">${esc(a.resolved_display_time)}</span>
+        <span class="grow">${esc(a.label)}<span class="meta"><br />${fmtDur(a.duration_minutes)}, ${esc(daysText(a.recurrence))}${a.is_floating ? '' : `. Set as ${esc(a.local_start_time.slice(0, 5))} in ${esc(a.iana_tz)} time.`}</span></span>
+        ${a.is_floating ? '' : `<button class="text-btn" type="button" data-act="anchor-local" data-id="${esc(a.id)}">Use ${esc(a.local_start_time.slice(0, 5))} here</button>`}
+        <button class="text-btn" type="button" data-act="anchor-remove" data-id="${esc(a.id)}">Remove</button></li>`).join('')}</ul>
+      <details><summary>Add a protected time</summary><form class="section" data-submit="anchor">
+        <label class="lab">Name<input class="field" name="label" maxlength="80" required placeholder="Lunch" /></label>
+        <div class="pair"><label class="lab">Starts<input class="field" name="time" type="time" required value="12:30" /></label>
+          <label class="lab">Minutes<input class="field" name="minutes" type="number" min="5" max="720" required value="45" /></label></div>
+        <label class="lab">Days<select class="field" name="mask">${Object.entries(DAY_SETS).map(([v, l]) => `<option value="${v}"${v === '127' ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+        <p class="problem" data-problem hidden></p>
+        <div class="actions"><button class="btn" type="submit">Add</button></div></form></details></section>`;
+  }
+
+  function dataSection() {
+    const backup = `<div class="actions"><a class="btn" href="/api/export/json" download="tea-backup-${st.today}.json">Save a backup</a>
+        <button class="btn" type="button" data-act="restore">Bring back a backup</button>
+        <input id="restore-file" type="file" accept=".json,application/json" data-change="restore" hidden /></div>
+      <p class="meta">Bringing back a backup adds what is missing. It never removes anything. Keys are not part of a backup.</p>`;
+    if (T.phone) {
+      return `<section class="section"><h2>Your data</h2>
+        <p>Your plan is kept in this browser on your phone. Clearing the browser’s data removes it here. A connected computer keeps its copy.</p>${backup}</section>`;
+    }
+    return `<section class="section"><h2>Your data</h2>
+      <p>Everything stays on your own disk, in <span class="meta">${esc(st.settings.data_dir)}</span></p>
+      ${backup}
+      <div class="actions"><button class="btn" type="button" data-act="quit">Quit Tea</button>
+        <span class="meta grow">Tea keeps running quietly after you close this window. Quit it before you unplug a drive that holds your data.</span></div></section>`;
+  }
+
+  function advancedSection() {
+    const s = st.settings;
+    const c = extra.capacity;
+    const a = AI[aiChoice()];
+    const zones = [...new Set([s.display_tz, Intl.DateTimeFormat().resolvedOptions().timeZone, ...(Intl.supportedValuesOf?.('timeZone') || [])])];
+    return `<details><summary>Advanced${T.phone ? '' : ': calendars, sync, buffers'}</summary><div class="stack">
+      <section class="section"><h2>Your day</h2>
+        <label class="lab">Work planned on a normal day, in hours<input class="field" type="number" min="0.5" max="14" step="0.5" data-change="day-size" value="${c.daily_target_minutes / 60}" /></label>
+        <label class="lab">Minutes to get ready before the next task<input class="field" type="number" min="0" max="120" step="5" data-change="buffer" value="${s.now_buffer_minutes}" /></label>
+        <label class="lab">Time zone<select class="field" data-change="tz">${zones.map((z) => `<option${z === s.display_tz ? ' selected' : ''}>${esc(z)}</option>`).join('')}</select></label></section>
+      <section class="section"><h2>AI details</h2>
+        ${a.model ? `<label class="lab">Model<input class="field" data-change="model" value="${esc(s.llm[a.model])}" /></label>` : ''}
+        ${aiChoice() === 'open_router' ? `<label class="check"><input type="checkbox" data-change="non-zdr" ${s.llm.allow_non_zdr ? 'checked' : ''} />Also allow providers that may keep what is sent</label>` : ''}
+        <form class="section" data-submit="aliases"><label class="lab">Names to hide from the AI, one per line, like “Anna = a friend”
+          <textarea class="field" name="aliases">${esc(Object.entries(s.llm.aliases).map(([k, v]) => `${k} = ${v}`).join('\n'))}</textarea></label>
+          <p class="problem" data-problem hidden></p><div class="actions"><button class="btn" type="submit">Save names</button></div></form></section>
+      ${T.phone ? '' : `<section class="section"><h2>Calendars from elsewhere</h2><p class="meta">For calendars that are not in your Google account. Tea plans around their events.</p>
+        <ul>${extra.feeds.map((f) => `<li class="row"><span class="grow">${esc(f.name)}<span class="meta"><br />${f.last_error ? esc(f.last_error) : `${f.events_count} events`}</span></span>
+          <label class="check"><input type="checkbox" data-change="feed-on" data-id="${esc(f.id)}" ${f.enabled ? 'checked' : ''} />On</label>
+          ${f.source_kind === 'url' ? `<button class="text-btn" type="button" data-act="feed-refresh" data-id="${esc(f.id)}">Refresh</button>` : ''}
+          <button class="text-btn" type="button" data-act="feed-remove" data-id="${esc(f.id)}">Remove</button></li>`).join('')}</ul>
+        <form class="section" data-submit="feed"><label class="lab">Name<input class="field" name="name" required maxlength="80" placeholder="Work" /></label>
+          <label class="lab">Calendar link (iCal)<input class="field" name="url" type="text" placeholder="https://" /></label>
+          <label class="lab">Or a calendar file<input class="field" name="file" type="file" accept=".ics,text/calendar" /></label>
+          <p class="problem" data-problem hidden></p><div class="actions"><button class="btn" type="submit">Add calendar</button></div></form></section>
+      <section class="section"><h2>Show Tea in a calendar app on this computer</h2>
+        <div class="actions"><a href="/api/export/calendar.ics" download>Download the next 30 days</a>
+          <button class="btn" type="button" data-act="ics-on">${s.ics_export_enabled ? 'Make a new private link' : 'Make a private link'}</button>
+          ${s.ics_export_enabled ? '<button class="text-btn" type="button" data-act="ics-off">Switch the link off</button>' : ''}</div>
+        <label class="check"><input type="checkbox" data-change="ics-titles" ${s.ics_export_include_titles ? 'checked' : ''} />Show task names, not just “Busy”</label></section>
+      <section class="section"><h2>Sync through WebDAV storage</h2><p class="meta">For a second computer that runs Tea. Encrypted with your passphrase. Your phone does not need this.</p>
+        <form class="section" data-submit="sync">
+          <label class="lab">WebDAV address<input class="field" name="base_url" value="${esc(s.webdav.base_url)}" placeholder="https://" /></label>
+          <label class="lab">User name<input class="field" name="username" autocomplete="off" value="${esc(s.webdav.username)}" /></label>
+          <label class="lab">Password${s.webdav.has_password ? ' (saved)' : ''}<input class="field" name="password" type="password" autocomplete="new-password" /></label>
+          <label class="lab">Passphrase${s.webdav.has_sync_passphrase ? ' (saved)' : ''}<input class="field" name="sync_passphrase" type="password" autocomplete="new-password" /></label>
+          <p class="problem" data-problem hidden></p>
+          <div class="actions"><button class="btn" type="submit">Save</button>
+            ${s.webdav.base_url ? '<button class="btn" type="button" data-act="sync-now">Sync now</button>' : ''}</div></form></section>`}
+    </div></details>`;
+  }
+
+  T.views.settings = () => `<div class="column stack" style="gap:40px"><div><h1>Settings</h1><p class="meta">Changes are saved as you make them.</p></div>
+    ${T.phone ? deviceSection() + calendarSection() : calendarSection() + deviceSection() + aiSection()}${protectedSection()}${dataSection()}${advancedSection()}</div>`;
+
+  const save = (body, message) => saved(() => put('/api/settings', body), message);
+  const newAnchor = (label, time, minutes, recurrence) => post('/api/anchors', {
+    label, iana_tz: 'LOCAL', local_start_time: time, duration_minutes: minutes, recurrence
+  });
+
+  Object.assign(T.actions, {
+    'ai-choice': (el) => save(el.dataset.id === 'own'
+      ? { ask_ai_directly: false }
+      : { ask_ai_directly: true, llm: { default_provider: el.dataset.id } }),
+    'key-test': async (el) => {
+      const label = el.textContent;
+      el.textContent = 'Checking…';
+      try {
+        const r = await post('/api/settings/test-provider', { provider: aiChoice() });
+        toast(r.ok ? 'It works.' : [r.message, r.next_step].filter(Boolean).join(' '));
+      } finally {
+        el.textContent = label;
+      }
+    },
+    'key-clear': () => save({ [`clear_${AI[aiChoice()].field}`]: true }, 'Key removed.'),
+    'anchor-remove': async (el) => {
+      const a = st.anchors.find((x) => x.id === el.dataset.id);
+      await del(`/api/anchors/${a.id}`);
+      await refresh();
+      did('Removed.', { undo: () => post('/api/anchors', { label: a.label, iana_tz: a.iana_tz, local_start_time: a.local_start_time.slice(0, 5), duration_minutes: a.duration_minutes, recurrence: a.recurrence }) });
+    },
+    'anchor-local': async (el) => {
+      const a = st.anchors.find((x) => x.id === el.dataset.id);
+      await saved(async () => {
+        await newAnchor(a.label, a.local_start_time.slice(0, 5), a.duration_minutes, a.recurrence);
+        await del(`/api/anchors/${a.id}`);
+      });
+    },
+    restore: () => $('restore-file').click(),
+    quit: async () => {
+      await post('/api/quit');
+      document.body.innerHTML = '<main class="column"><h1>Tea is closed</h1><p>Everything is saved. You can close this window. Double-click Tea to open it again.</p></main>';
+    },
+    'feed-refresh': (el) => saved(() => post(`/api/calendars/${el.dataset.id}/refresh`), 'Refreshed.'),
+    'feed-remove': (el) => saved(() => del(`/api/calendars/${el.dataset.id}`), 'Removed.'),
+    'ics-on': async () => {
+      const { feed_path } = await post('/api/settings/ics-feed-token', { action: st.settings.ics_export_enabled ? 'rotate' : 'enable' });
+      await saved(() => {});
+      showSent(`${window.location.origin}${feed_path}`, 'Your private calendar link', 'Add this address to a calendar app on this computer. Anyone who has it can read it while Tea is running.');
+    },
+    'ics-off': () => saved(() => post('/api/settings/ics-feed-token', { action: 'revoke' }), 'The link no longer works.'),
+    'sync-now': async (el) => {
+      el.textContent = 'Syncing…';
+      try {
+        await saved(async () => { await post('/api/sync/inbox-pull'); await post('/api/sync/cas'); }, 'Synced.');
+      } finally {
+        el.textContent = 'Sync now';
+      }
+    }
+  });
+
+  Object.assign(T.changes, {
+    cap: (el) => save({ monthly_ai_cap_cents: Math.round(Math.max(0, Number(el.value)) * 100) }),
+    buffer: (el) => save({ now_buffer_minutes: Math.round(Math.min(120, Math.max(0, Number(el.value)))) }),
+    tz: (el) => save({ display_tz: el.value }),
+    model: (el) => save({ llm: { [AI[aiChoice()].model]: el.value } }),
+    'day-size': (el) => saved(() => post('/api/horizon/apply', {
+      daily_target_minutes: Math.round(Math.min(14, Math.max(0.5, Number(el.value))) * 60),
+      protected_slack_ratio_bps: extra.capacity.protected_slack_ratio_bps,
+      integration_window_minutes: extra.capacity.integration_window_minutes
+    })),
+    'non-zdr': (el) => save({ llm: { allow_non_zdr: el.checked } }),
+    'ics-titles': (el) => save({ ics_export_include_titles: el.checked }),
+    'feed-on': (el) => saved(() => patch(`/api/calendars/${el.dataset.id}`, { enabled: el.checked })),
+    restore: async (el) => {
+      const vault_json = await el.files[0].text();
+      el.value = '';
+      if (!vault_json.includes('"tea.vault.v1"')) throw new Error('That file is not a Tea backup. Nothing was changed.');
+      await saved(async () => {
+        await post("/api/import/json", { vault_json });
+      }, 'Backup brought back.');
+    }
+  });
+
+  Object.assign(T.submits, {
+    key: (f) => save({ llm: { [AI[aiChoice()].field]: f.get('key').trim() } }, 'Key saved.'),
+    anchor: (f) => saved(() => newAnchor(f.get('label').trim(), f.get('time'), Number(f.get('minutes')), { kind: 'recurring', weekday_mask: Number(f.get('mask')), exception_dates: [] }), 'Added.'),
+    aliases: (f) => {
+      const aliases = {};
+      for (const line of f.get('aliases').split('\n').map((l) => l.trim()).filter(Boolean)) {
+        const [real, stand] = line.split('=').map((x) => x.trim());
+        if (!real || !stand) throw new Error(`“${line}” needs the form “Anna = a friend”.`);
+        aliases[real] = stand;
+      }
+      return save({ llm: { aliases } });
+    },
+    feed: async (f) => {
+      const file = f.get('file');
+      const url = f.get('url').trim();
+      if (!url && !file?.size) throw new Error('Add a link or choose a file.');
+      const source = url ? { source_kind: 'url', url } : { source_kind: 'file', ics_content: await file.text() };
+      return saved(() => post('/api/calendars', { name: f.get('name').trim(), category: 'personal', ...source }), 'Calendar added.');
+    },
+    sync: (f) => save({ webdav: Object.fromEntries(['base_url', 'username', 'password', 'sync_passphrase'].map((k) => [k, f.get(k)]).filter(([k, v]) => v || !k.includes('pass'))) })
+  });
+})();

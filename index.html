@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#FDF7EE" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="icon-full-512.png" />
+  <title>Tea — Calm Workbench</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="top">
+    <span class="brand">Tea</span>
+    <nav class="tabs" aria-label="Screens">
+      <button type="button" data-act="go" data-view="today">Today</button>
+      <button type="button" data-act="go" data-view="week">Week</button>
+      <button type="button" data-act="go" data-view="everything">Everything</button>
+    </nav>
+    <div class="top-right">
+      <button id="undo-btn" class="text-btn" type="button" data-act="undo" disabled>Undo</button>
+      <button class="text-btn" type="button" data-act="go" data-view="settings">Settings</button>
+    </div>
+  </header>
+
+  <main>
+    <form id="add-form" class="add column" hidden>
+      <label class="sr-only" for="add-input">Add a task or a thought</label>
+      <input id="add-input" type="text" autocomplete="off" maxlength="400"
+             placeholder="Add anything. “Call dentist tomorrow 3pm 15m”" />
+      <button class="text-btn" type="button" data-act="break-typed">Break it down</button>
+      <button class="btn primary" type="submit">Add</button>
+      <div id="add-preview" class="add-preview" hidden></div>
+    </form>
+    <div id="view" tabindex="-1"></div>
+  </main>
+
+  <dialog id="dialog"></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="app.js"></script>
+  <script src="panels.js"></script>
+  <script src="phone.js"></script>
+</body>
+</html>
