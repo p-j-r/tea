@@ -147,6 +147,13 @@
     if (!window.location.hash.startsWith('#connect=')) return;
     code = window.location.href;
     window.history.replaceState(null, '', window.location.pathname);
+    if (android) return openDialog(`<div class="section"><h2>Get the Tea app first</h2>
+      <p>Then open it, press “Scan its code”, and scan the same code again. Your plan is there at once.</p>
+      <div class="actions"><a class="btn primary" href="Tea.apk" download>Get the app</a>
+        <button class="btn" type="button" data-act="close">Not now</button></div></div>`);
+    if (/#connect=2\.[^.]+\.\?near=/.test(code)) return openDialog(`<div class="section"><h2>One more step on your computer</h2>
+      <p>A browser cannot use your Wi-Fi directly. In Tea on your computer, open Settings and choose “Set up Google”. Then scan a new code.</p>
+      <div class="actions"><button class="btn" type="button" data-act="close">Close</button></div></div>`);
     openDialog(`<div class="section"><h2>Connect this phone to your plan?</h2>
       <p>Your plan appears here, and what you change on one side shows up on the other. Only go on if you just scanned the code from your own Tea.</p>
       <p class="problem" data-problem hidden></p>

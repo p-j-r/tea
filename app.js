@@ -93,121 +93,34 @@
     return fmtDate(iso, near ? { weekday: 'long' } : { weekday: 'short', month: 'short', day: 'numeric' });
   }
 
-  // ---- The add box: plain words to a task, worked out on this computer --------
+  // ---- The add box: plain words to a task ------------------------------------------
 
-  const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-  const MONTH_RE = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+  const readAddBox = (text) => get(`/api/quick-add?text=${encodeURIComponent(text)}`);
 
-  function parseEntry(raw, now, trackTitles) {
-    let text = ` ${raw.trim()} `;
-    const out = { title: raw.trim(), minutes: null, date: null, start: null, project: null };
-    /** Removes the first match that `use` accepts. */
-    const take = (re, use) => {
-      const m = text.match(re);
-      if (!m || use(m) === false) return false;
-      text = `${text.slice(0, m.index)} ${text.slice(m.index + m[0].length)}`;
-      return true;
-    };
-    const setDate = (y, mo, d) => {
-      const iso = `${y}-${pad(mo)}-${pad(d)}`;
-      const real = new Date(`${iso}T00:00:00Z`);
-      if (Number.isNaN(real.getTime()) || real.toISOString().slice(0, 10) !== iso) return false;
-      out.date = iso;
-      return true;
-    };
-    const setDayMonth = (d, mo) => {
-      const year = Number(now.date.slice(0, 4));
-      if (!setDate(year, mo, d)) return false;
-      if (out.date < now.date) setDate(year + 1, mo, d);
-      return true;
-    };
-    const setTime = (h, m, half) => {
-      let hour = Number(h);
-      const min = Number(m || 0);
-      if (half) hour = (hour % 12) + (half.toLowerCase().startsWith('p') ? 12 : 0);
-      if (hour > 23 || min > 59) return false;
-      out.start = hour * 60 + min;
-      return true;
-    };
-
-    take(/\s#([\p{L}\d][\p{L}\d_-]*)(?=\s)/u, (m) => {
-      const key = (s) => s.toLowerCase().replace(/[\s_-]+/g, '');
-      const wanted = key(m[1]);
-      out.project = trackTitles.find((t) => key(t) === wanted)
-        || trackTitles.find((t) => key(t).startsWith(wanted))
-        || m[1].replace(/[_-]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
-    });
-
-    // Times. "15h30" and "15h" are clock times; "1h30" and "2h" are lengths.
-    const at = '(?:\\s(?:at|@))?\\s';
-    take(new RegExp(`${at}@?(\\d{1,2})(?:[:.](\\d{2}))?\\s?(am|pm|a\\.m\\.|p\\.m\\.)(?=[,.]?\\s)`, 'i'), (m) => Number(m[1]) >= 1 && Number(m[1]) <= 12 && setTime(m[1], m[2], m[3]))
-      || take(new RegExp(`${at}@?(\\d{1,2}):(\\d{2})(?=[,.]?\\s)`), (m) => setTime(m[1], m[2]))
-      || take(new RegExp(`${at}@?(\\d{1,2})h(\\d{2})?(?=[,.]?\\s)`, 'i'), (m) => Number(m[1]) >= 7 && setTime(m[1], m[2]))
-      || take(/\s(?:at\s|@\s?)(\d{1,2})(?=[,.]?\s)/i, (m) => setTime(m[1], 0, Number(m[1]) >= 1 && Number(m[1]) <= 7 ? 'pm' : null))
-      || take(/\s(?:at\s)?noon(?=[,.]?\s)/i, () => setTime(12, 0));
-
-    take(/\s(?:for\s)?(\d{1,2}(?:[.,]\d+)?)\s?(?:hours?|hrs?|h)(?:\s?(\d{1,2})\s?(?:minutes?|mins?|m)?)?(?=[,.]?\s)/i, (m) => {
-      const total = Math.round(Number(m[1].replace(',', '.')) * 60) + Number(m[2] || 0);
-      if (total < 5 || total > 480) return false;
-      out.minutes = total;
-    }) || take(/\s(?:for\s)?(\d{1,3})\s?(?:minutes?|mins?|m)(?=[,.]?\s)/i, (m) => {
-      const total = Number(m[1]);
-      if (total < 5 || total > 480) return false;
-      out.minutes = total;
-    });
-
-    take(/\s(?:on\s)?(\d{4})-(\d{2})-(\d{2})(?=[,.]?\s)/, (m) => setDate(m[1], m[2], m[3]))
-      || take(new RegExp(`\\s(?:on\\s)?(?:the\\s)?(\\d{1,2})(?:st|nd|rd|th)?\\s(?:of\\s)?${MONTH_RE}(?=[,.]?\\s)`, 'i'), (m) => setDayMonth(m[1], MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()) + 1))
-      || take(new RegExp(`\\s(?:on\\s)?${MONTH_RE}\\s(\\d{1,2})(?:st|nd|rd|th)?(?=[,.]?\\s)`, 'i'), (m) => setDayMonth(m[2], MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1))
-      || take(/\stoday(?=[,.]?\s)/i, () => { out.date = now.date; })
-      || take(/\stonight(?=[,.]?\s)/i, () => { out.date = now.date; out.start ??= 19 * 60; })
-      || take(/\s(?:tomorrow|tmrw)(?=[,.]?\s)/i, () => { out.date = addDays(now.date, 1); })
-      || take(/\sin\s(\d{1,2})\s(day|week)s?(?=[,.]?\s)/i, (m) => { out.date = addDays(now.date, Number(m[1]) * (m[2].toLowerCase() === 'week' ? 7 : 1)); })
-      || take(/\snext\sweek(?=[,.]?\s)/i, () => { out.date = addDays(mondayOf(now.date), 7); })
-      || take(/\s(?:(?:on|next)\s(mon|tue|wed|thu|fri|sat|sun)[a-z]*|(monday|tuesday|wednesday|thursday|friday|saturday|sunday))(?=[,.]?\s)/i, (m) => {
-        const day = DAYS.findIndex((d) => d.startsWith((m[1] || m[2]).toLowerCase()));
-        out.date = addDays(now.date, ((day - weekday(now.date) + 6) % 7) + 1);
-      });
-
-    // A time that has already gone by today, with no day given, means tomorrow.
-    if (out.start !== null && !out.date) {
-      out.date = out.start > now.minute ? now.date : addDays(now.date, 1);
-    }
-    const title = text.replace(/\s+/g, ' ').replace(/\s[.,]\s*$/, '').replace(/\s([,.])/g, '$1').replace(/^[\s,.-]+|[\s,-]+$/g, '');
-    if (title) out.title = title;
-    else Object.assign(out, { minutes: null, date: null, start: null, project: null });
-    return out;
-  }
-
-  const readAddBox = () => parseEntry($('add-input').value, localNow(), activeTracks().map((t) => t.title));
-
-  function renderAddPreview() {
+  async function renderAddPreview() {
     const box = $('add-preview');
     const raw = $('add-input').value.trim();
-    box.hidden = !raw;
-    if (!raw) return;
-    const e = readAddBox();
-    const when = e.date
-      ? `${dayName(e.date)}${e.start === null ? '' : ` at ${fmtMin(e.start)}`}`
-      : 'Tea finds a time';
-    const parts = [`“${e.title}”`, when, fmtDur(e.minutes ?? 30)];
-    if (e.project) parts.push(e.project);
-    box.innerHTML = `<span class="grow">${esc(parts.join(', '))}</span>
+    if (!raw) {
+      box.hidden = true;
+      return;
+    }
+    const e = await readAddBox(raw);
+    if ($('add-input').value.trim() !== raw) return; // More was typed in the meantime.
+    box.hidden = false;
+    box.innerHTML = `<span class="grow">${esc(`“${e.title}”, ${e.summary}`)}</span>
       <button class="text-btn" type="button" data-act="park-new">Keep as a thought instead</button>`;
   }
 
   async function submitAdd() {
-    if (!$('add-input').value.trim()) return;
-    const e = readAddBox();
+    const text = $('add-input').value.trim();
+    if (text) await addTask('/api/quick-add', { text });
+  }
+
+  async function addTask(url, body) {
     const known = new Set(st.tracks.map((t) => t.id));
-    const task = await post('/api/tasks', {
-      title: e.title,
-      track_title: e.project,
-      estimated_minutes: e.minutes ?? 30,
-      pinned_slot: e.date ? { date: e.date, start_minute_of_day: e.start } : null
-    });
+    const task = await post(url, body);
     clearAdd();
+    closeDialog();
     await refresh();
     did(`Added. ${whenSentence(task.id)}`, {
       undo: async () => {
@@ -425,7 +338,7 @@
 
   function planRow(item) {
     if (item.fixed) {
-      return `<li class="row quiet"><span class="time">${item.time}</span><span class="grow">${esc(item.title)}</span><span class="mins meta">${esc(item.kind)}</span></li>`;
+      return `<li class="row quiet"><span class="time">${item.time}</span><button class="row-title" type="button" ${item.open}>${esc(item.title)}</button><span class="mins meta">${esc(item.kind)}</span></li>`;
     }
     const b = item.block;
     return `<li class="row"><span class="time">${fmtMin(b.start_minute_of_day)}</span>${dot(b.track_id)}
@@ -434,15 +347,17 @@
   }
 
   /** Birthdays, holidays and other all-day entries. They label a day and never fill it. */
-  const allDay = (iso) => [...new Set((st.days[iso]?.external_busy || []).filter((e) => e.all_day).map((e) => e.title))];
+  const allDay = (iso) => [...new Map((st.days[iso]?.external_busy || []).filter((e) => e.all_day).map((e) => [e.title, e])).values()]
+    .map((e) => `<button class="plain" type="button" ${openEvent(iso, e)}>${esc(e.title)}</button>`);
+  const openEvent = (iso, e) => `data-act="event" data-date="${iso}" data-id="${esc(e.uid)}"`;
 
   /** Tasks, protected times and calendar events of a day in time order. */
   function dayItems(iso, blocks, fromMinute) {
     const day = st.days[iso];
     if (!day) return [];
     const fixed = [
-      ...day.anchors.map((a) => ({ start: a.start_minute_of_day, end: a.end_minute_of_day, title: a.label, kind: 'Protected' })),
-      ...(day.external_busy || []).filter((e) => !e.all_day).map((e) => ({ start: e.start_minute_of_day, end: e.end_minute_of_day, title: e.title, kind: 'Calendar' }))
+      ...day.anchors.map((a) => ({ start: a.start_minute_of_day, end: a.end_minute_of_day, title: a.label, kind: 'Protected', open: 'data-act="protected"' })),
+      ...(day.external_busy || []).filter((e) => !e.all_day).map((e) => ({ start: e.start_minute_of_day, end: e.end_minute_of_day, title: e.title, kind: 'Calendar', open: openEvent(iso, e) }))
     ].filter((f) => f.end > fromMinute).map((f) => ({ ...f, fixed: true, time: fmtMin(f.start) }));
     return [...blocks.map((b) => ({ start: b.start_minute_of_day, block: b })), ...fixed].sort((a, b) => a.start - b.start);
   }
@@ -455,9 +370,9 @@
       if (!g.last_error || Date.now() - (g.last_checked_ms || 0) < 3600000) return '';
       return '<p class="meta">Google Calendar has not answered for a while, so events here may be old. <button class="text-btn" type="button" data-act="go" data-view="settings">See why</button></p>';
     }
-    if (localStorage.getItem('tea.no-calendar')) return '';
+    if (g.borrowed || g.from_phone.length || localStorage.getItem('tea.no-calendar')) return '';
     return `<p class="meta">See your calendar here, and have Tea on your phone.
-      <button class="text-btn" type="button" data-act="go" data-view="connect">Connect</button><button class="text-btn" type="button" data-act="no-calendar">Not now</button></p>`;
+      <button class="text-btn" type="button" data-act="phone-code">Connect</button><button class="text-btn" type="button" data-act="no-calendar">Not now</button></p>`;
   }
 
   T.views.today = () => {
@@ -469,7 +384,7 @@
     const planned = blocks.reduce((sum, b) => sum + blockMinutes(b), 0);
     const doneCount = doneOn(st.today).length;
     const summary = [
-      ...allDay(st.today).map((t) => `${esc(t)}.`),
+      ...allDay(st.today),
       doneCount ? `${doneCount} done today.` : '',
       planned ? `${fmtDur(planned)} planned. That is enough.` : ''
     ].filter(Boolean).join(' ');
@@ -518,13 +433,15 @@
       const done = doneOn(iso).map((t) => `<li><button class="card" type="button" data-act="edit" data-id="${esc(t.id)}">
         <span class="meta">${dot(t.track_id)}Done</span><span class="is-finished">${esc(t.title)}</span></button></li>`).join('');
       const items = dayItems(iso, blocksOn(iso), 0).filter((i) => !i.fixed || i.kind === 'Calendar').map((i) => (i.fixed
-        ? `<li class="card fixed"><span class="meta">${i.time}, calendar</span>${esc(i.title)}</li>`
+        ? `<li><button class="card fixed" type="button" ${i.open}><span class="meta">${i.time}, calendar</span><span>${esc(i.title)}</span></button></li>`
         : `<li><div class="card" role="button" tabindex="0" draggable="true" data-act="edit" data-id="${esc(i.block.task_id)}">
             <span class="meta">${dot(i.block.track_id)}${fmtMin(i.start)}, ${fmtDur(blockMinutes(i.block))}</span><span>${esc(i.block.task_title)}</span></div></li>`)).join('');
       const isToday = iso === st.today;
-      return `<section class="day${isToday ? ' is-today' : ''}" data-date="${iso}" aria-label="${fmtDate(iso, { weekday: 'long', month: 'long', day: 'numeric' })}">
-        <h2 class="day-name"><span>${isToday ? 'Today' : fmtDate(iso, { weekday: 'long' })}</span><small>${fmtDate(iso, { month: 'short', day: 'numeric' })}</small>${allDay(iso).map((t) => `<small>${esc(t)}</small>`).join('')}</h2>
-        <ul class="section">${done}${items}</ul></section>`;
+      const isEmpty = !st.week && iso < st.today && !done && !items && !allDay(iso).length;
+      return `<section class="day${isToday ? ' is-today' : ''}${isEmpty ? ' is-empty' : ''}" data-date="${iso}" aria-label="${fmtDate(iso, { weekday: 'long', month: 'long', day: 'numeric' })}">
+        <h2 class="day-name"><span>${isToday ? 'Today' : fmtDate(iso, { weekday: 'long' })}</span><small>${fmtDate(iso, { month: 'short', day: 'numeric' })}</small>${allDay(iso).map((t) => `<small>${t}</small>`).join('')}</h2>
+        <ul class="section">${done}${items}</ul>
+        ${iso < st.today ? '' : `<button class="add-here" type="button" data-act="add-form" data-date="${iso}" aria-label="Add something on ${fmtDate(iso, { weekday: 'long' })}">+</button>`}</section>`;
     }).join('');
     return `<div class="week stack">
       <div class="head"><h1>${title}</h1><div class="actions">
@@ -532,7 +449,7 @@
         <button class="btn" type="button" data-act="week" data-step="0" ${st.week ? '' : 'disabled'}>This week</button>
         <button class="btn" type="button" data-act="week" data-step="1" ${st.week >= 12 ? 'disabled' : ''}>Later</button></div></div>
       <div class="days">${columns}</div>
-      <p class="meta">Drag a task to another day, or click it to change it.</p></div>`;
+      <p class="meta">${T.phone ? 'Tap anything to open it, or + to add to a day.' : 'Click anything to open it, or drag a task to another day.'}</p></div>`;
   };
 
   // ---- Task editor ------------------------------------------------------------
@@ -541,8 +458,146 @@
     const d = $('dialog');
     d.innerHTML = html;
     if (!d.open) d.showModal();
+    if (T.phone) d.focus(); // Or the keyboard would cover half of it at once.
+    d.scrollTop = 0;
+    showChips();
   }
   const closeDialog = () => $('dialog').close();
+
+  /** Buttons for the usual answers, next to a field for any other. The field is what counts. */
+  const chips = (label, name, answers, field) => `<div class="lab" role="group" aria-label="${label}">${label}<div class="chips">
+      ${answers.map(([value, text]) => `<button class="chip" type="button" data-act="chip" data-for="${name}" data-value="${value}">${text}</button>`).join('')}${field}</div></div>`;
+  /** Looks like the other buttons and opens the calendar or the clock of the device. An empty field would be a blank box on a phone. */
+  const picker = (type, label, value) => `<span class="chip pick" data-act="pick"><span data-label="${label}"></span><input name="${type}" type="${type}" aria-label="${label}" value="${esc(value)}" /></span>`;
+  const whenFields = (date, start, minutes) => chips('Day', 'date', [['', 'Any day'], [st.today, 'Today'], [addDays(st.today, 1), 'Tomorrow']],
+    picker('date', 'Pick a day', date))
+    + chips('Time', 'time', [['', 'Any time']], picker('time', 'Pick a time', start == null ? '' : fmtMin(start)))
+    + chips('How long', 'minutes', [[15, '15 min'], [30, '30 min'], [60, '1h'], [120, '2h']],
+      `<span class="unit"><input class="chip" name="minutes" type="number" inputmode="numeric" min="5" max="480" required aria-label="Minutes" value="${minutes}" /> min</span>`);
+  function showChips() {
+    $('dialog').querySelectorAll('.chips').forEach((group) => {
+      const buttons = [...group.querySelectorAll('button')];
+      const field = group.querySelector('input');
+      buttons.forEach((b) => b.setAttribute('aria-pressed', b.dataset.value === field.value));
+      const other = !buttons.some((b) => b.dataset.value === field.value);
+      const pick = field.closest('.pick');
+      (pick || field).classList.toggle('is-picked', other);
+      if (!pick) return;
+      const label = pick.querySelector('[data-label]');
+      label.textContent = !other ? label.dataset.label
+        : field.type === 'date' ? fmtDate(field.value, { weekday: 'short', month: 'short', day: 'numeric' }) : field.value;
+    });
+  }
+  /** A time needs a day, so the two change together, where the user can see it. */
+  function picked(field) {
+    const { date, time } = field.form.elements;
+    if (field === time && time.value && !date.value) date.value = time.value > fmtMin(localNow().minute) ? st.today : addDays(st.today, 1);
+    if (field === date && !date.value) time.value = '';
+    showChips();
+  }
+  $('dialog').addEventListener('input', (ev) => { if (ev.target.closest('.chips')) picked(ev.target); });
+
+  function slotFrom(f) {
+    const time = f.get('time');
+    const date = f.get('date');
+    return date ? { date, start_minute_of_day: time ? Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) : null } : null;
+  }
+
+  /** Everything about a new task on one form. `text` is read like the add box. */
+  async function openAdd({ text = '', day = '', start = null, date = null, notes = '' } = {}) {
+    const picked = `&day=${day || ''}${start == null ? '' : `&start=${start}`}`;
+    const e = text.trim() || day || start != null ? await get(`/api/quick-add?text=${encodeURIComponent(text.trim())}${picked}`) : {};
+    const project = e.project || '';
+    const names = activeTracks().map((t) => t.title);
+    if (project && !names.includes(project)) names.push(project);
+    openDialog(`<form data-submit="add-full"><h2>Add something</h2>
+      <label class="lab">What<input class="field" name="title" maxlength="200" required value="${esc(e.title)}" placeholder="Call mum" /></label>
+      ${whenFields(date || e.date, e.start, e.minutes || 30)}
+      <label class="lab">Notes<textarea class="field" name="notes" placeholder="Notes, links, an address">${esc(notes)}</textarea></label>
+      ${names.length ? `<label class="lab">Project<select class="field" name="project"><option value="">Everyday</option>
+        ${names.filter((n) => n !== 'Everyday').map((n) => `<option ${n === project ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : ''}
+      <p class="problem" data-problem hidden></p>
+      <div class="actions"><button class="btn primary" type="submit">Add</button><button class="btn" type="button" data-act="close">Cancel</button>
+        ${T.phone?.newEvent || st.google.connected ? '<button class="text-btn" type="button" data-act="as-event">Make it a calendar event</button>' : ''}</div></form>`);
+    if (!e.title) $('dialog').querySelector('[name="title"]').focus();
+  }
+  T.submits['add-full'] = (f) => addTask('/api/tasks', {
+    title: f.get('title').trim(), notes: f.get('notes').trim(), estimated_minutes: Number(f.get('minutes')),
+    pinned_slot: slotFrom(f), track_title: f.get('project') || null
+  });
+
+  // ---- Calendar events ----------------------------------------------------------
+
+  /** Notes of an event as plain text. Google keeps some as HTML. */
+  function plainText(notes) {
+    if (!/<[a-z][^>]*>/i.test(notes)) return notes.trim();
+    const page = new DOMParser().parseFromString(notes.replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, '\n'), 'text/html');
+    page.querySelectorAll('script, style').forEach((el) => el.remove());
+    page.querySelectorAll('a[href]').forEach((a) => {
+      const href = a.getAttribute('href').replace(/^(mailto|tel):/, '');
+      if (!a.textContent.includes(href)) a.append(` ${href}`);
+    });
+    return page.body.textContent.replace(/\n{3,}/g, '\n\n').trim();
+  }
+  const LINKS = /(https?:\/\/[^\s<>"]+|www\.[^\s<>"]+)|([\w.+-]+@[\w-]+\.[\w.-]*\w)|(\+?\(?\d[\d ().-]{7,}\d)/gi;
+  const linkTo = (href, text, cls = '') => `<a ${cls ? `class="${cls}" ` : ''}href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
+  /** Web addresses, mail addresses and phone numbers in a text, as links. */
+  function linkTokens(text) {
+    return [...text.matchAll(LINKS)].map((m) => {
+      const shown = m[1] ? m[1].replace(/[.,;:!?)\]]+$/, '') : m[0];
+      const digits = shown.replace(/\D/g, '').length;
+      if (m[3] && (digits < 9 || digits > 15 || /^\d{4}-\d\d/.test(shown))) return null;
+      const href = m[1] ? (/^www/i.test(shown) ? `https://${shown}` : shown) : m[2] ? `mailto:${shown}` : `tel:${shown.replace(/[^\d+]/g, '')}`;
+      return { at: m.index, shown, href };
+    }).filter(Boolean);
+  }
+  function linkify(text) {
+    let from = 0;
+    const parts = linkTokens(text).map(({ at, shown, href }) => {
+      const before = esc(text.slice(from, at));
+      from = at + shown.length;
+      return before + linkTo(href, shown);
+    });
+    return parts.join('') + esc(text.slice(from));
+  }
+  const linksIn = (text) => {
+    const links = linkTokens(text || '');
+    return links.length ? `<p class="meta said">${links.map((l) => linkTo(l.href, l.shown)).join('<br />')}</p>` : '';
+  };
+  const CALL = /https:\/\/(?:meet\.google\.com|[\w.-]*zoom\.us|teams\.microsoft\.com|teams\.live\.com|[\w.-]*webex\.com|meet\.jit\.si)\/[^\s<>"]+/i;
+
+  async function showEvent(iso, uid) {
+    const e = (st.days[iso]?.external_busy || []).find((x) => x.uid === uid);
+    if (!e) return;
+    const more = T.phone?.eventDetails?.(e) || await get(`/api/calendar-event?calendar=${encodeURIComponent(e.feed_id)}&id=${encodeURIComponent(uid)}`);
+    const place = plainText(more.location || '');
+    const notes = plainText(more.notes || '');
+    const call = `${place} ${notes}`.match(CALL)?.[0];
+    const isPlace = place && !/^(https?:|www\.)/i.test(place);
+    const q = encodeURIComponent(place);
+    const day = fmtDate(iso, { weekday: 'long', month: 'long', day: 'numeric' });
+    const open = more.here
+      ? '<button class="btn" type="button" data-act="open-event">Open in my calendar</button>'
+      : more.google ? linkTo(`https://calendar.google.com/calendar/r/day/${iso.replaceAll('-', '/')}`, 'Open in Google Calendar', 'btn') : '';
+    openDialog(`<div class="event" data-date="${iso}" data-id="${esc(uid)}">
+      <div><h2>${esc(e.title)}</h2><p>${esc(day)}${e.all_day ? ', all day' : `, ${fmtMin(e.start_minute_of_day)} to ${fmtMin(e.end_minute_of_day)}`}</p><p class="meta">${esc(e.feed_name)}</p></div>
+      ${call ? `<div>${linkTo(call, 'Join the call', 'btn primary')}</div>` : ''}
+      ${place ? `<section class="section"><p class="said">${linkify(place)}</p>${isPlace ? `<div class="actions">
+        ${linkTo(T.phone?.app ? `geo:0,0?q=${q}` : `https://www.google.com/maps/search/?api=1&query=${q}`, 'Show on map', 'btn')}
+        ${linkTo(`https://www.google.com/maps/dir/?api=1&destination=${q}`, 'Directions', 'btn')}</div>` : ''}</section>` : ''}
+      ${notes ? `<section class="section"><p class="said">${linkify(notes)}</p></section>` : ''}
+      ${more.google && !more.known ? '<p class="meta">Its place and notes are in Google Calendar.</p>' : ''}
+      <div class="actions">${open}<button class="text-btn" type="button" data-act="task-for-event">Add a task for this</button>
+        <button class="text-btn push" type="button" data-act="close">Close</button></div></div>`);
+  }
+
+  /** What was tapped on the home screen: a task, an event, or a line to add with more details. */
+  async function openThing(what) {
+    const [, kind, rest] = what.match(/^(\w+):([^]*)$/) || [];
+    if (kind === 'add') return openAdd(JSON.parse(rest));
+    if (kind === 'task' && taskOf(rest)) return openEditor(taskOf(rest));
+    if (kind === 'event') return showEvent(rest.slice(0, 10), rest.slice(11));
+  }
 
   function openEditor(task) {
     const slot = task.pinned_slot;
@@ -551,15 +606,11 @@
     openDialog(`<form data-submit="edit" ${id}>
       <div><h2>Change this task</h2><p class="meta">${esc(trackOf(task.track_id)?.title)}${isDone ? ', done' : `, ${esc(whenText(task.id))}`}</p></div>
       <label class="lab">Task<input class="field" name="title" maxlength="200" required value="${esc(task.title)}" /></label>
-      <div class="pair">
-        <label class="lab">Day<input class="field" name="date" type="date" value="${esc(slot?.date)}" /></label>
-        <label class="lab">Time<input class="field" name="time" type="time" value="${slot?.start_minute_of_day == null ? '' : fmtMin(slot.start_minute_of_day)}" /></label>
-      </div>
-      <p class="meta">Leave day and time empty and Tea picks them for you.</p>
-      <label class="lab">Minutes<input class="field" name="minutes" type="number" min="5" max="480" required value="${task.estimated_minutes}" /></label>
+      ${whenFields(slot?.date, slot?.start_minute_of_day, task.estimated_minutes)}
       <label class="lab">First small step<input class="field" name="step" maxlength="200" value="${esc(firstStep(task))}" placeholder="Optional. What would you do first?" /></label>
       ${isDone ? '' : `<p class="meta">Too big? <button class="text-btn" type="button" data-act="break-task" ${id}>Break it down into steps</button></p>`}
-      <label class="lab">Notes<textarea class="field" name="notes">${esc(task.notes)}</textarea></label>
+      <label class="lab">Notes<textarea class="field" name="notes" placeholder="Notes, links, an address">${esc(task.notes)}</textarea></label>
+      ${linksIn(task.notes)}
       <p class="problem" data-problem hidden></p>
       <div class="actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-act="close">Cancel</button>
         <span class="push"></span>
@@ -571,10 +622,8 @@
 
   T.submits.edit = async (f, id) => {
     const task = taskOf(id);
-    const time = f.get('time');
-    const start = time ? Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) : null;
-    const date = f.get('date') || (time ? st.today : null);
-    const slot = date ? { date, start_minute_of_day: start } : null;
+    const slot = slotFrom(f);
+    const { date, start_minute_of_day: start } = slot || { date: null, start_minute_of_day: null };
     const old = task.pinned_slot || null;
     const step = f.get('step').trim();
     const texts = { title: f.get('title').trim(), notes: f.get('notes').trim(), micro_ignition_step: step || (firstStep(task) ? '' : task.micro_ignition_step) };
@@ -609,6 +658,50 @@
     go: (el) => go(el.dataset.view),
     week: (el) => { const s = Number(el.dataset.step); st.week = s ? st.week + s : 0; return refresh(); },
     edit: (el) => openEditor(taskOf(el.dataset.id)),
+    event: (el) => showEvent(el.dataset.date, el.dataset.id),
+    chip: (el) => {
+      const field = el.closest('.chips').querySelector('input');
+      field.value = el.dataset.value;
+      picked(field);
+    },
+    pick: (el) => {
+      const field = el.querySelector('input');
+      field.focus();
+      try { field.showPicker(); } catch (_) { /* It is open already, or this browser has none and takes typing. */ }
+    },
+    'add-form': (el) => openAdd(el.dataset.date ? { date: el.dataset.date } : { text: $('add-input').value }),
+    'as-event': (el) => {
+      const form = el.closest('form');
+      if (!form.reportValidity()) return;
+      const f = new FormData(form);
+      const slot = slotFrom(f) || { date: st.today, start_minute_of_day: null };
+      const event = { title: f.get('title').trim(), notes: f.get('notes').trim(), date: slot.date, start: slot.start_minute_of_day, minutes: Number(f.get('minutes')) };
+      closeDialog();
+      clearAdd();
+      if (T.phone?.newEvent) return T.phone.newEvent(event);
+      const compact = (iso) => iso.replaceAll('-', '');
+      const at = (m) => `${compact(addDays(event.date, Math.floor(m / 1440)))}T${fmtMin(m).replace(':', '')}00`;
+      const dates = event.start == null ? `${compact(event.date)}/${compact(addDays(event.date, 1))}` : `${at(event.start)}/${at(event.start + event.minutes)}`;
+      const ask = new URLSearchParams({ action: 'TEMPLATE', text: event.title, details: event.notes, dates, ctz: st.settings.display_tz });
+      window.open(`https://calendar.google.com/calendar/render?${ask}`, '_blank', 'noopener');
+      toast('Save it in Google Calendar. Tea shows it within a few minutes.');
+    },
+    'open-event': (el) => {
+      const { date, id } = el.closest('.event').dataset;
+      closeDialog();
+      T.phone.openEvent(st.days[date].external_busy.find((x) => x.uid === id));
+    },
+    'task-for-event': (el) => {
+      const { date, id } = el.closest('.event').dataset;
+      const e = st.days[date].external_busy.find((x) => x.uid === id);
+      return openAdd({ date: date < st.today ? null : date, notes: `For ${e.title}, ${fmtDate(date, { weekday: 'long', month: 'long', day: 'numeric' })}` });
+    },
+    protected: async () => {
+      await T.actions.go({ dataset: { view: 'settings' } });
+      const part = document.querySelector('[data-part="protected"]');
+      part.open = true;
+      part.scrollIntoView();
+    },
     done: async (el) => { closeDialog(); await finish(el.dataset.id); },
     start: async (el) => {
       const other = timer();
@@ -767,7 +860,7 @@
     await run(() => (form.id === 'add-form' ? submitAdd() : T.submits[form.dataset.submit](new FormData(form), form.dataset.id)), form);
     button.disabled = false;
   });
-  $('add-input').addEventListener('input', renderAddPreview);
+  $('add-input').addEventListener('input', () => run(renderAddPreview));
 
   document.addEventListener('keydown', (ev) => {
     const typing = ev.target.closest?.('input, textarea, select');
@@ -841,10 +934,21 @@
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && !isBusy()) refresh().catch(() => {});
   });
+  // What the phone changes over Wi-Fi shows at once.
+  let lastChange = 0;
+  setInterval(async () => {
+    if (T.phone || document.hidden || isBusy()) return; // The phone app does this itself.
+    const { at } = await get('/api/changes').catch(() => ({ at: lastChange }));
+    if (at === lastChange) return;
+    lastChange = at;
+    const before = JSON.stringify(st);
+    await load().catch(() => {});
+    if (JSON.stringify(st) !== before && !isBusy()) render();
+  }, 4000);
 
   Object.assign(T, {
     $, esc, req, get, post, patch, put, del, fmtMin, fmtDur, fmtDate, dayName, addDays, activeTracks, taskOf, trackOf, dot,
-    firstStep, whenText, whenSentence, firstBlock, batch, restoreOp, did, toast, openDialog, closeDialog, refresh, render, go, isBusy, parseEntry, clearAdd
+    firstStep, whenText, whenSentence, firstBlock, batch, restoreOp, did, toast, openDialog, closeDialog, refresh, render, go, isBusy, clearAdd, openThing
   });
   document.addEventListener('DOMContentLoaded', async () => {
     await run(refresh);

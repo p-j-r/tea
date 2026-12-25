@@ -164,6 +164,7 @@
   const CHATS = {
     claude: { name: 'Claude', url: 'https://claude.ai/new' },
     chatgpt: { name: 'ChatGPT', url: 'https://chatgpt.com/' },
+    perplexity: { name: 'Perplexity', url: 'https://www.perplexity.ai/' },
     gemini: { name: 'Gemini', url: 'https://gemini.google.com/app' },
     other: { name: 'Another chat', url: '' }
   };
@@ -210,9 +211,74 @@
     for (const b of res.ghost_blocks) plan.when[b.step_slug] ??= `${dayName(b.date)} ${fmtMin(b.start_minute_of_day)}`;
   }
 
+  // In the Android app the question goes straight into an AI app, and the copied answer is picked up from there.
+
+  /** What was asked and where: { goal, captureId, replaces, app, name, taken, at }. Kept, as Android may close Tea meanwhile. */
+  const askedBefore = () => JSON.parse(localStorage.getItem('tea.asked') || 'null');
+  function setAsked(asked) {
+    if (plan) plan.asked = asked;
+    if (asked) localStorage.setItem('tea.asked', JSON.stringify(asked));
+    else localStorage.removeItem('tea.asked');
+  }
+  let reading = false;
+  /** Turns an answer copied since the question into steps. Anything else that was copied is left alone. */
+  T.answerFromChat = async (starting) => {
+    const asked = askedBefore();
+    if (!asked || reading) return;
+    const text = T.phone.copiedAfter(asked.at);
+    const isAnswer = text && text.includes('"steps"') && !text.includes('I will paste your answer into my planner');
+    const { goal, captureId, replaces } = asked;
+    const start = { goal, captureId, replaces, asked };
+    if (text) localStorage.setItem('tea.asked', JSON.stringify({ ...asked, at: Date.now() })); // Look at each copied text once.
+    if (!isAnswer) {
+      if (starting && Date.now() - asked.at < 3600000) await openPlan(start);
+      return;
+    }
+    reading = true;
+    try {
+      if (st.view !== 'plan' || !plan?.asked) await openPlan(start);
+      await showThread({ ...goalBody(), pasted_reply: text });
+    } finally {
+      reading = false;
+    }
+  };
+
+  const ownSteps = (label) => `<details data-part="own-steps"><summary>${label}</summary>
+      <form class="section" data-submit="paste"><label class="sr-only" for="plan-paste">Answer or your own steps</label>
+        <textarea class="field" id="plan-paste" name="reply" required placeholder="Paste the whole answer, or type one step per line.">${esc(plan.pasted)}</textarea>
+        <p class="problem" data-problem hidden></p><div class="actions"><button class="btn" type="submit">Turn into steps</button></div></form></details>`;
+
+  function chatApps(direct) {
+    const last = localStorage.getItem('tea.chat');
+    const apps = [...T.phone.chats()].sort((a, b) => (b.id === last) - (a.id === last));
+    const main = direct ? '' : ' primary';
+    const button = (app, label, kind) => `<button class="btn${kind}" type="button" data-act="ask-app" data-id="${esc(app.id)}" data-name="${esc(app.name)}">${esc(label)}</button>`;
+    const [first, ...others] = apps;
+    return `<section class="section apps"><h2>${direct ? 'Or ask your AI app, free' : 'Ask your AI app'}</h2>
+        ${first ? button(first, `Open in ${first.name}`, main) : button({ id: '', name: '' }, 'Choose an app', main)}
+        ${others.length ? `<div class="others">${others.map((app) => button(app, app.name, '')).join('')}</div>` : ''}
+        <p class="meta">The question is already written. You only press send.</p>
+        ${first ? '<div><button class="text-btn" type="button" data-act="ask-app" data-id="" data-name="">Another app</button></div>' : ''}</section>
+      ${ownSteps('Type the steps yourself')}`;
+  }
+
+  function waitingView(back) {
+    const { app, name, taken } = plan.asked;
+    return `<div class="column stack"><div class="head"><h1>Break it down</h1>${back}</div>
+      <p>${esc(plan.goal)}</p>
+      <section class="honey section"><h2>Waiting for the answer${name ? ` from ${esc(name)}` : ''}</h2>
+        <p>${taken ? 'Press send there.' : 'Your question is copied. Paste it there and press send.'}</p>
+        <p>When it has answered, tap Copy under the answer and come back. Your steps appear here by themselves.</p></section>
+      ${app ? `<button class="btn" type="button" data-act="open-app">Open ${esc(name)} again</button>` : ''}
+      ${ownSteps('Paste the answer yourself')}
+      <div class="actions"><button class="text-btn" type="button" data-act="ask-again">Change the question</button>
+        <button class="text-btn" type="button" data-act="copy-again">Copy the question</button></div></div>`;
+  }
+
   T.views.plan = () => {
     const back = `<button class="text-btn" type="button" data-act="go" data-view="${plan.from}">Back</button>`;
-    return plan.thread && steps().length ? stepsView(back) : askView(back);
+    if (plan.thread && steps().length) return stepsView(back);
+    return plan.asked ? waitingView(back) : askView(back);
   };
 
   function askView(back) {
@@ -223,8 +289,8 @@
         <textarea class="field" id="plan-goal" data-change="plan-goal" maxlength="2000" placeholder="For example: get the flat ready for guests on Saturday">${esc(plan.goal)}</textarea></label>
       ${question ? `<section class="honey"><span class="lead">The AI asked</span>${esc(question)}<p class="meta">Add your answer to the text above, then ask again.</p></section>` : ''}
       ${direct ? `<div class="actions"><button class="btn primary" type="button" data-act="ask-ai">Ask ${esc(direct.name)}</button><span class="meta grow">${costLine(direct)}</span></div>
-      <p class="meta">Or use your own AI chat for free:</p>` : ''}
-      <div class="panel">
+      ${T.phone?.app ? '' : '<p class="meta">Or use your own AI chat for free:</p>'}` : ''}
+      ${T.phone?.app ? chatApps(direct) : `<div class="panel">
         <section><h3>1. Ask your AI chat</h3>
           <div class="actions"><button class="btn${direct ? '' : ' primary'}" type="button" data-act="copy-question">${chat().url ? `Copy question and open ${chat().name}` : 'Copy question'}</button>
             ${plan.pickChat ? '' : '<button class="text-btn" type="button" data-act="pick-chat">Use another chat</button>'}</div>
@@ -237,7 +303,7 @@
             <textarea class="field" id="plan-paste" name="reply" required placeholder="Paste the whole answer here. Tea turns it into steps right away.">${esc(plan.pasted)}</textarea>
             <p class="problem" data-problem hidden></p>
             <div class="actions"><button class="btn" type="submit">Turn into steps</button><span class="meta grow">No AI? Type your own steps, one per line.</span></div></form></section>
-      </div>
+      </div>`}
       <div><button class="text-btn" type="button" data-act="show-sent">See exactly what is sent</button></div></div>`;
   }
 
@@ -292,6 +358,7 @@
     const old = plan.thread;
     const { thread } = await post('/api/plan-threads', body);
     if (old) await del(`/api/plan-threads/${old.id}`);
+    setAsked(null);
     Object.assign(plan, { thread, removed: new Set(), project: null });
     await loadTimes();
     st.settings = await get('/api/settings');
@@ -310,9 +377,25 @@
       if (plan.blocked) render();
       if (!$('dialog').open) toast(`Copied. Paste it in ${url ? name : 'your AI chat'}, then bring the answer back here.`);
     },
+    'ask-app': async (el) => {
+      const { id, name } = el.dataset;
+      const text = await question();
+      const { goal, captureId, replaces } = plan;
+      if (id) localStorage.setItem('tea.chat', id);
+      const taken = T.phone.askChat(id, text);
+      setAsked({ goal, captureId, replaces, app: id, name, taken, at: Date.now() });
+      render();
+    },
+    'open-app': () => T.phone.openChat(plan.asked.app),
+    'copy-again': async () => {
+      T.phone.copy(await question());
+      setAsked({ ...plan.asked, at: Date.now() });
+      toast('Copied. Paste it in the chat.');
+    },
+    'ask-again': () => { keepTyped(); setAsked(null); render(); },
     'pick-chat': () => { keepTyped(); plan.pickChat = true; render(); },
     'set-chat': (el) => { keepTyped(); localStorage.setItem('tea.chat', el.dataset.id); Object.assign(plan, { pickChat: false, blocked: false }); render(); },
-    'show-sent': async () => showSent(await question(), 'Exactly what is sent', 'Nothing else leaves this computer. Tasks from other projects are never included.'),
+    'show-sent': async () => showSent(await question(), 'Exactly what is sent', 'Nothing else is sent. Tasks from other projects are never included.'),
     'ask-ai': async (el) => {
       const body = goalBody();
       const label = el.textContent;
@@ -422,13 +505,13 @@
 
   let phoneCode = null; // { link, svg } while the code is on screen
   let codeFailed = false;
+  let throughGoogle = false; // which of the two ways to connect is on screen
 
-  /** One screen from nothing to a connected phone: first Google, then the code to scan. */
-  T.views.connect = () => (st.google.connected ? codeView() : googleView());
+  T.views.connect = () => (throughGoogle ? googleView() : codeView());
 
-  const googleView = () => `<div class="column stack"><div><div class="head"><h1>Connect phone and calendar</h1>
+  const googleView = () => `<div class="column stack"><div><div class="head"><h1>In step when you are out, too</h1>
       <button class="text-btn" type="button" data-act="go" data-view="today">Not now</button></div>
-      <p>Do this once, about three minutes. Use the Google account that is on your phone.</p></div>
+      <p>Your own Google Calendar carries your plan between your devices, for free. Do this once, about three minutes, with the Google account that is on your phone.</p></div>
     <div class="panel">
       <section><h3>1. Copy your connector and open Google</h3>
         <div class="actions"><button class="btn primary" type="button" data-act="copy-script">Copy and open Google</button></div>
@@ -447,76 +530,97 @@
           <button class="btn" type="submit">Connect</button></div>
           <p class="problem" data-problem hidden></p></form></section>
     </div>
-    ${fold('join', 'Tea is already connected on another device', `<p>On that device, choose “Connect another device” in Settings, copy the link and paste it here.</p>
-      <form class="section" data-submit="join"><div class="actions"><label class="sr-only" for="join-code">Connection link</label>
-        <input class="field grow" id="join-code" name="code" autocomplete="off" required placeholder="Connection link" />
-        <button class="btn" type="submit">Connect</button></div><p class="problem" data-problem hidden></p></form>`)}
     ${fold('what', 'What can it see and change?', `<p>The connector runs in your own Google account. It reads events from the calendars you pick, and never changes them. It keeps two calendars of its own: “Tea” with your planned tasks, and “Tea data” with everything else Tea knows, so your devices share one plan and nothing is lost.</p>
       <p>Your tasks, notes and thoughts are stored in your Google account like any calendar entry, so Google could read them. Your AI keys are not.</p>
       <p>“Anyone” is needed so Tea can reach it without your password. The connector only answers when it gets the secret code inside it, so keep its text to yourself. Your events are never part of what the AI is asked.</p>`)}</div>`;
 
   function codeView() {
     const code = phoneCode ? `<div class="panel code"><div class="qr">${phoneCode.svg}</div><div class="section">
-        <strong>Point your phone’s camera here</strong>
-        <p>Open the link and tap Connect.</p>
-        <p class="meta">For another computer, copy the link. Only for your own devices: whoever has it can see and change your plan.</p>
-        <div><button class="text-btn" type="button" data-act="phone-link">Copy the link</button></div></div></div>`
+        <strong>Scan this with Tea on your phone</strong>
+        <p>In Tea on the phone, press “Scan its code”. Both need to be on the same Wi-Fi.</p>
+        <p>No Tea on the phone yet? Scan this with its camera and get the app there first.</p>
+        <p class="meta">Only for your own devices: whoever has the code can see and change your plan.</p>
+        <div><button class="text-btn" type="button" data-act="phone-link">Copy the link for another computer</button></div></div></div>`
       : codeFailed ? '<div class="actions"><button class="btn primary" type="button" data-act="phone-code">Try again</button></div>'
-        : '<p>Preparing your code…</p>';
-    return `<div class="column stack"><div><h1>Now your phone</h1><p>Your calendar is connected. Scan this and your phone has the same plan.</p></div>
-      ${code}<div><button class="text-btn" type="button" data-act="go" data-view="today">${extra.devices?.devices.length ? 'Done' : 'Skip the phone for now'}</button></div></div>`;
+        : '<p role="status">Getting your code…</p>';
+    const alone = !extra.devices?.connected;
+    return `<div class="column stack"><div><div class="head"><h1>Connect your phone</h1>
+        <button class="text-btn" type="button" data-act="go" data-view="today">${alone ? 'Not now' : 'Done'}</button></div>
+        <p>Your plan is then on both, and the calendars on your phone show up here.</p></div>
+      ${code}
+      ${alone ? fold('join', 'Your plan is on another computer', `<p>On that computer, open this same page, copy the link and paste it here.</p>
+      <form class="section" data-submit="join"><div class="actions"><label class="sr-only" for="join-code">Connection link</label>
+        <input class="field grow" id="join-code" name="code" autocomplete="off" required placeholder="Connection link" />
+        <button class="btn" type="submit">Connect</button></div><p class="problem" data-problem hidden></p></form>`) : ''}</div>`;
   }
 
   T.deviceList = (d) => (d.devices.length ? `<ul>${d.devices.map((x) => `<li class="row"><span class="grow">${esc(x.name)}</span>
-    <span class="meta">Last change picked up ${agoText(x.last_seen_ms)}</span></li>`).join('')}</ul>` : '');
+    ${x.here ? '<span class="here">On your Wi-Fi now</span>' : `<span class="meta">Last seen ${agoText(x.last_seen_ms)}</span>`}</li>`).join('')}</ul>` : '');
 
   const SAMSUNG = `<p>Samsung Calendar shows your Google account too. Tick the Tea calendar in its list of calendars and your plan appears there. You can leave “Tea data” unticked.</p>
-    <p>Events you add there reach Tea when they are saved in your Google account, so choose that account when you add them. Tea cannot see events that are only on the phone or in your Samsung account.</p>`;
+    <p>Events that are only on the phone or in your Samsung account show up here while the Tea app on your phone is connected over Wi-Fi.</p>`;
 
   function calendarPicks(g) {
     const row = (c) => `<li><label class="check"><input type="checkbox" data-change="google-pick" data-id="${esc(c.id)}" ${c.on ? 'checked' : ''} />${esc(c.name)}</label></li>`;
     const calendars = [...g.calendars].sort((a, b) => (b.on - a.on) || (b.main - a.main) || a.name.localeCompare(b.name));
     return `<p>Tea plans around events from:</p><ul>${calendars.map(row).join('')}</ul>
-      ${T.phone ? '' : `<label class="check"><input type="checkbox" data-change="google-plan" ${g.show_plan ? 'checked' : ''} />Show my Tea plan in Google, in a calendar called Tea</label>`}`;
+      ${T.phone && !T.phone.app ? '' : `<label class="check"><input type="checkbox" data-change="google-plan" ${g.show_plan ? 'checked' : ''} />Show my Tea plan in ${T.phone ? 'my calendar app' : 'Google'}, in a calendar called Tea</label>`}`;
   }
 
   /** Everything about the phone and the calendar in one place. */
   function connectionSection() {
     const g = st.google;
     if (T.phone) {
-      return T.phone.section() + (g.connected ? fold('calendars', 'Calendars', `${g.last_error ? `<p class="problem">${esc(g.last_error)}</p>` : ''}${calendarPicks(g)}`) : '');
+      return T.phone.section() + (g.connected || g.on_phone ? fold('calendars', 'Calendars', `${g.last_error ? `<p class="problem">${esc(g.last_error)}</p>` : ''}${calendarPicks(g)}`) : '');
     }
     const d = extra.devices;
-    const part = (html) => `<section class="section"><h2>Phone and calendar</h2>${html}</section>`;
-    if (!g.connected) {
-      return part(`<p>Your calendar events show up in Tea, and your plan is on your phone too. Free.</p>
-        <div class="actions"><button class="btn primary" type="button" data-act="go" data-view="connect">Connect</button></div>`);
+    const part = (html) => `<section class="section" id="devices"><h2>Phone and calendar</h2>${html}</section>`;
+    const setUpGoogle = `<p>Wi-Fi works while both are at home. Your own Google Calendar can carry changes everywhere, for free. Setting it up takes about three minutes.</p>
+        <div class="actions"><button class="btn" type="button" data-act="google-setup">Set up Google</button></div>`;
+    if (!d.connected) {
+      return part(`<p>Your plan on your phone too, and your phone’s calendars in Tea. Scan one code, and they talk directly over your Wi-Fi. No account, no sign-in.</p>
+        <div class="actions"><button class="btn primary" type="button" data-act="phone-code">Connect your phone</button></div>
+        ${fold('google', 'In step when you are out, too', setUpGoogle)}`);
     }
-    const phone = !d.published ? '' : d.needs_new_script
-      ? `<p>Your connector in Google is from an older Tea. Update it once:</p>
-        <ol class="steps"><li>Press the button below, open your Tea connector there, and paste over everything in the editor. Save.</li>
+    const another = g.borrowed && !g.connected ? '' : `<div class="actions"><button class="btn${d.devices.length ? '' : ' primary'}" type="button" data-act="phone-code">Connect ${d.devices.length ? 'another device' : 'your phone'}</button></div>`;
+    const phoneCalendars = g.from_phone.length ? `<p>From your phone: ${esc(g.from_phone.join(', '))}. Choose there which ones count.</p>` : '';
+    const lost = !d.devices.length || g.borrowed ? '' : g.connected
+      ? '<p class="meta">Lost a device? Delete the deployment in Google Apps Script, and it gets nothing new. Then disconnect here and connect again with a new connector.</p>'
+      : '<p class="meta">Lost a device? Disconnect, then connect the others again with a new code. The old code stops working.</p>';
+    if (!g.connected) {
+      return part(`<p>Your devices have the same plan. On the same Wi-Fi they talk directly and encrypted, not through the internet.</p>
+        ${T.deviceList(d)}${another}
+        <div>${g.borrowed ? '' : fold('google', 'In step when you are out, too', setUpGoogle)}
+        ${phoneCalendars ? fold('calendars', 'Calendars', phoneCalendars) : ''}
+        ${fold('connection', 'Disconnect', `<div class="actions"><button class="btn" type="button" data-act="google-off">Disconnect everything</button></div>
+          <p class="meta">The plan stays on each device.</p>${lost}`)}</div>`);
+    }
+    const oldScript = d.needs_new_script
+      ? `<p>Your connector in Google is from an older Tea. Update it once:</p>${UPDATE_STEPS}` : '';
+    return part(`${[g.last_error, d.last_error].filter(Boolean).map((e) => `<p class="problem">${esc(e)}</p>`).join('')}
+      <p>Your devices have the same plan. On the same Wi-Fi they talk directly and encrypted. Your Google Calendar keeps them in step everywhere else.${g.last_checked_ms ? ` Google was last checked ${agoText(g.last_checked_ms)}.` : ''}</p>
+      ${T.deviceList(d)}${another}${oldScript}
+      <div>${fold('calendars', 'Calendars', `${calendarPicks(g)}${phoneCalendars}`)}
+      ${fold('samsung', 'Samsung Calendar', SAMSUNG)}
+      ${fold('connection', 'Check or disconnect', `<div class="actions"><button class="btn" type="button" data-act="google-check">Check now</button>
+        <button class="text-btn" type="button" data-act="google-off">Disconnect everything</button></div>${lost}`)}</div>`);
+  }
+
+  const UPDATE_STEPS = `<ol class="steps"><li>Press the button below, open your Tea connector there, and paste over everything in the editor. Save.</li>
           <li>Click <strong>Deploy</strong>, then <strong>Manage deployments</strong>, then the pencil.</li>
           <li>Under Version choose <strong>New version</strong>, and click <strong>Deploy</strong>. The link stays the same.</li></ol>
         <div class="actions"><button class="btn primary" type="button" data-act="update-script">Copy and open Google</button>
-          <button class="btn" type="button" data-act="google-check">I have done this</button></div>`
-      : `<div class="actions"><button class="btn${d.devices.length ? '' : ' primary'}" type="button" data-act="phone-code">Connect ${d.devices.length ? 'another device' : 'your phone'}</button></div>`;
-    return part(`${[g.last_error, d.last_error].filter(Boolean).map((e) => `<p class="problem">${esc(e)}</p>`).join('')}
-      <p>Google Calendar is connected. Your plan is kept there too, so every device has the same one and nothing is lost.${g.last_checked_ms ? ` Last checked ${agoText(g.last_checked_ms)}.` : ''}</p>
-      ${T.deviceList(d)}${phone}
-      ${fold('calendars', 'Calendars', calendarPicks(g))}
-      ${fold('samsung', 'Samsung Calendar', SAMSUNG)}
-      ${fold('connection', 'Check or disconnect', `<div class="actions"><button class="btn" type="button" data-act="google-check">Check now</button>
-        <button class="text-btn" type="button" data-act="google-off">Disconnect</button></div>
-        ${d.devices.length ? '<p class="meta">Lost a device? Delete the deployment in Google Apps Script, and it gets nothing new. Then disconnect here and connect again with a new connector.</p>' : ''}`)}`);
-  }
+          <button class="btn" type="button" data-act="google-check">I have done this</button></div>`;
 
   /** Puts a code on screen and waits for the phone. */
   async function showCode() {
     phoneCode = null;
     codeFailed = false;
+    throughGoogle = false;
+    extra.devices = await get('/api/devices');
     await go('connect');
     try {
-      const code = await post('/api/devices/pair'); // Your plan is put in place first.
+      const code = await post('/api/devices/pair');
       if (st.view !== 'connect') return;
       phoneCode = code;
     } catch (err) {
@@ -528,24 +632,40 @@
     waitForPhone(phoneCode);
   }
 
+  /** Settings shows who is here right now, without touching anything else on the page. */
+  const whoIsHere = () => JSON.stringify([extra.devices.connected, extra.devices.devices.map((d) => [d.name, d.here]), st.google.from_phone, st.google.connected]);
+  setInterval(async () => {
+    if (st.view !== 'settings' || document.hidden || T.phone || !extra.devices) return;
+    const before = whoIsHere();
+    const [devices, google] = await Promise.all([get('/api/devices'), get('/api/google-calendar')]).catch(() => []);
+    const box = $('devices');
+    if (!devices || !box || st.view !== 'settings') return;
+    extra.devices = devices;
+    st.google = google;
+    if (whoIsHere() === before) return;
+    const open = [...box.querySelectorAll('details[open]')].map((d) => d.dataset.part);
+    box.outerHTML = connectionSection();
+    $('devices').querySelectorAll('details').forEach((d) => { d.open = open.includes(d.dataset.part); });
+  }, 4000);
+
   /** While the code is on screen, look whether a phone has used it. */
   async function waitForPhone(shown) {
-    const known = extra.devices.devices.length;
+    const known = extra.devices.devices.filter((d) => d.here).length;
     while (phoneCode === shown) {
-      await new Promise((done) => setTimeout(done, 4000));
+      await new Promise((done) => setTimeout(done, 2000));
       if (st.view !== 'connect') phoneCode = null;
       const devices = await get('/api/devices').catch(() => null);
-      if (phoneCode !== shown || !devices || devices.devices.length <= known) continue;
+      if (phoneCode !== shown || !devices || (devices.devices.length <= extra.devices.devices.length && devices.devices.filter((d) => d.here).length <= known)) continue;
       phoneCode = null;
       extra.devices = devices;
       await go('today');
-      toast('Your other device is connected.');
+      toast('Connected. Both have the same plan now.');
     }
   }
 
   T.submits.connect = async (f) => {
     const button = document.querySelector('[data-submit="connect"] [type="submit"]');
-    button.textContent = 'Connecting…'; // Google can take a few seconds.
+    button.textContent = 'Connecting… up to 30 seconds'; // With many calendars, Google is slow.
     try {
       linkedUp(await post('/api/google-calendar/connect', { url: f.get('url') }));
     } finally {
@@ -555,9 +675,9 @@
     const wasEmpty = !st.tasks.length;
     await refresh();
     if (wasEmpty && st.tasks.length) toast('Your plan is back.');
-    if (extra.devices.published && !extra.devices.needs_new_script) return showCode();
+    if (!extra.devices.devices.length) return showCode();
     await go('settings');
-    toast('Connected.');
+    toast('Connected. Your other devices follow by themselves.');
   };
   T.submits.join = async (f) => {
     extra.devices = await post('/api/devices/join', { code: f.get('code') });
@@ -567,6 +687,7 @@
   };
   Object.assign(T.actions, {
     'phone-code': showCode,
+    'google-setup': () => { throughGoogle = true; return go('connect'); },
     'phone-link': () => copyAndOpen(Promise.resolve(phoneCode.link), null, 'Your connection link').then(() => { if (!$('dialog').open) toast('Copied. Open it on your phone.'); }),
     'update-script': async () => {
       const blocked = await copyAndOpen(post('/api/google-calendar/script').then((r) => r.script), 'https://script.google.com/home', 'Copy this connector');
@@ -585,7 +706,7 @@
       el.textContent = 'Checking…';
       await saved(async () => linkedUp(await post('/api/google-calendar/check')), 'Checked.');
     },
-    'google-off': () => saved(() => del('/api/google-calendar'), 'Disconnected. Your plan stays here, and in the calendar “Tea data” in Google.')
+    'google-off': () => saved(() => del('/api/google-calendar'), st.google.connected ? 'Disconnected. Your plan stays here, and in the calendar “Tea data” in Google.' : 'Disconnected. Your plan stays here.')
   });
   T.changes['google-pick'] = () => {
     const calendars = [...document.querySelectorAll('[data-change="google-pick"]:checked')].map((c) => c.dataset.id);
@@ -633,7 +754,7 @@
         <input id="restore-file" type="file" accept=".ics,.json,text/calendar,application/json" data-change="restore" hidden /></div>
       <p class="meta">The file holds everything except AI keys. Import it into any calendar to keep it there. Bringing it back adds what is missing and never removes anything.</p>`;
     if (T.phone) {
-      return fold('data', 'Your data', `<p>Your plan is kept on this phone. ${st.google.connected ? 'If the browser’s data is cleared, scan the code again and everything is back.' : 'Clearing the browser’s data removes it, until you connect Tea on your computer.'}</p>${backup}`);
+      return fold('data', 'Your data', `<p>Your plan is kept on this phone. ${T.phone.app ? 'Android can also back it up with your phone.' : st.google.connected ? 'If the browser’s data is cleared, scan the code again and everything is back.' : 'Clearing the browser’s data removes it, until you connect Tea on your computer.'}</p>${backup}`);
     }
     return fold('data', 'Your data', `<p>Everything stays on your own disk, in <span class="meta">${esc(st.settings.data_dir)}</span></p>
       ${backup}
