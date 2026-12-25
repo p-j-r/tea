@@ -229,10 +229,7 @@
         : '<p class="meta">To get Tea its own icon, open your browser’s menu and choose “Install app” or “Add to home screen”.</p>';
       if (!devices.connected) {
         return `<section class="section"><h2>Phone and computer</h2>
-          <p>To have the same plan on both, press “Connect” in Tea on your computer and scan the code with this phone’s camera.</p>
-          <details data-part="paste"><summary>Use a link instead</summary><form class="section" data-submit="phone-code"><div class="actions"><label class="sr-only" for="phone-code">Connection link</label>
-            <input class="field grow" id="phone-code" name="code" autocomplete="off" required placeholder="Connection link" />
-            <button class="btn" type="submit">Connect</button></div><p class="problem" data-problem hidden></p></form></details>${put}</section>`;
+          <p>To have the same plan on both, press “Connect” in Tea on your computer and scan the code with this phone’s camera.</p>${put}</section>`;
       }
       return `<section class="section"><h2>Connected</h2>
         ${devices.last_error ? `<p class="problem">${esc(devices.last_error)}</p>` : ''}
@@ -290,7 +287,6 @@
       T.render();
     }
   });
-  T.submits['phone-code'] = (f) => connect(f.get('code'));
 
   // Files are made here, as there is no server to download them from.
   document.addEventListener('click', async (ev) => {

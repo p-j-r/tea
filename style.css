@@ -163,6 +163,8 @@ details > summary { min-height: 40px; padding: 8px 0; cursor: pointer; font-weig
 .panel.code > .section { flex: 1; }
 .panel.code .text-btn { padding: 0; }
 .qr { flex: none; width: 230px; }
+.typed { font-variant-numeric: tabular-nums; letter-spacing: 0.06em; white-space: nowrap; }
+.typed:is(input):not(:placeholder-shown) { text-transform: uppercase; }
 .here { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--color-matcha-ink); }
 .here::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--color-matcha); }
 .qr svg { display: block; width: 100%; height: auto; }

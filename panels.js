@@ -538,9 +538,9 @@
     const code = phoneCode ? `<div class="panel code"><div class="qr">${phoneCode.svg}</div><div class="section">
         <strong>Scan this with Tea on your phone</strong>
         <p>In Tea on the phone, press “Scan its code”. Both need to be on the same Wi-Fi.</p>
+        ${phoneCode.typed ? `<p>Or type this there: <strong class="typed">${esc(phoneCode.typed)}</strong></p>` : ''}
         <p>No Tea on the phone yet? Scan this with its camera and get the app there first.</p>
-        <p class="meta">Only for your own devices: whoever has the code can see and change your plan.</p>
-        <div><button class="text-btn" type="button" data-act="phone-link">Copy the link for another computer</button></div></div></div>`
+        <p class="meta">Only for your own devices: whoever has the code can see and change your plan.</p></div></div>`
       : codeFailed ? '<div class="actions"><button class="btn primary" type="button" data-act="phone-code">Try again</button></div>'
         : '<p role="status">Getting your code…</p>';
     const alone = !extra.devices?.connected;
@@ -548,9 +548,9 @@
         <button class="text-btn" type="button" data-act="go" data-view="today">${alone ? 'Not now' : 'Done'}</button></div>
         <p>Your plan is then on both, and the calendars on your phone show up here.</p></div>
       ${code}
-      ${alone ? fold('join', 'Your plan is on another computer', `<p>On that computer, open this same page, copy the link and paste it here.</p>
-      <form class="section" data-submit="join"><div class="actions"><label class="sr-only" for="join-code">Connection link</label>
-        <input class="field grow" id="join-code" name="code" autocomplete="off" required placeholder="Connection link" />
+      ${alone ? fold('join', 'Your plan is on another computer', `<p>Open this same page there, and type the code next to its picture here.</p>
+      <form class="section" data-submit="join"><div class="actions"><label class="sr-only" for="join-code">Code from the other computer</label>
+        <input class="field grow typed" id="join-code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required placeholder="XXXX-XXXX-XXXX" />
         <button class="btn" type="submit">Connect</button></div><p class="problem" data-problem hidden></p></form>`) : ''}</div>`;
   }
 
@@ -688,7 +688,6 @@
   Object.assign(T.actions, {
     'phone-code': showCode,
     'google-setup': () => { throughGoogle = true; return go('connect'); },
-    'phone-link': () => copyAndOpen(Promise.resolve(phoneCode.link), null, 'Your connection link').then(() => { if (!$('dialog').open) toast('Copied. Open it on your phone.'); }),
     'update-script': async () => {
       const blocked = await copyAndOpen(post('/api/google-calendar/script').then((r) => r.script), 'https://script.google.com/home', 'Copy this connector');
       if (!$('dialog').open) toast(blocked ? 'Copied. Now open script.google.com.' : 'Copied. Paste it over the old connector.');

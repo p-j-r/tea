@@ -1,5 +1,5 @@
 /* Keeps Tea's own files on the phone, so that it opens without internet. The plan is not in here. */
-const VERSION = 'tea-e24594d93396e48a';
+const VERSION = 'tea-cc1837794fe37050';
 const FILES = ["app.js","icon-192.png","icon-512.png","icon-full-512.png","./","manifest.webmanifest","panels.js","phone.js","style.css","tea_web.js","tea_web_bg.wasm","worker.js"];
 
 self.addEventListener('install', (ev) => {
